@@ -75,8 +75,10 @@ class HotspotService : LifecycleService() {
     private var usbRelay: UotUsbRelay? = null
     private var httpBridge: HttpProxyBridge? = null
     private var worker: Job? = null
+    private var keepAliveJob: Job? = null
     private var active = false
     private var stopping = false
+    @Volatile private var hotSwapping = false
     private var epoch = 0
     private var usb = false
     private var usbRndis = false
@@ -91,6 +93,7 @@ class HotspotService : LifecycleService() {
     private var minBatteryPercent = 0
     private var dataLimitMb = 0
     private var idleTimeoutMinutes = 0
+    private var stabilityBoost = true
     private var idleSinceMs = 0L
     private var testUdp = false
     private var password = ""
@@ -213,6 +216,15 @@ class HotspotService : LifecycleService() {
         super.onStartCommand(intent, flags, id)
         if (intent?.action == "STOP") { stopSharing(); return START_NOT_STICKY }
         if (intent?.action == "REFRESH_UI") { if (active || stopping) foreground() else stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == "HOT_SWAP_BYPASS") {
+            if (active && !stopping && proxy != null) {
+                val newStrategy = intent.getIntExtra("strategy", strategy).coerceIn(0, HotspotConfig.MAX_STRATEGY)
+                val newBypass = intent.getBooleanExtra("bypass", newStrategy != HotspotConfig.STRATEGY_DIRECT)
+                val newCustom = intent.getStringExtra("custom_args") ?: customArgs
+                hotSwapBypassEngine(newStrategy, newBypass, newCustom)
+            }
+            return START_NOT_STICKY
+        }
         if (intent?.action != "START") { stopSelf(); return START_NOT_STICKY }
         foreground()
         if (active || stopping) return START_NOT_STICKY
@@ -241,6 +253,7 @@ class HotspotService : LifecycleService() {
         minBatteryPercent = intent.getIntExtra("min_battery", savedConfig.minBatteryPercent).coerceIn(0, 50)
         dataLimitMb = intent.getIntExtra("data_limit_mb", savedConfig.dataLimitMb).coerceIn(0, 1048576)
         idleTimeoutMinutes = intent.getIntExtra("idle_timeout_min", savedConfig.idleTimeoutMinutes).coerceIn(0, 720)
+        stabilityBoost = intent.getBooleanExtra("stability_boost", savedConfig.stabilityBoost)
         testUdp = BuildConfig.DEBUG && intent.getBooleanExtra("test_udp", false)
         report("Waiting for upstream network…")
         transition(SessionPhase.WAIT_MOBILE)
@@ -499,11 +512,13 @@ class HotspotService : LifecycleService() {
                         .apply { acquire() }
                 }
                 worker = lifecycleScope.launch(Dispatchers.IO) {
+                    if (stabilityBoost) runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) }
                     val code = engine.runPreparedProxy()
                     withContext(Dispatchers.Main) {
-                        if (active && session == epoch) fail("ENGINE_EXIT", "Engine exit $code")
+                        if (active && session == epoch && !hotSwapping) fail("ENGINE_EXIT", "Engine exit $code")
                     }
                 }
+                startRadioKeepAlive(session)
                 startSafetyGuards(session)
                 val profileName = HotspotActivity.profiles[strategy.coerceIn(0, HotspotActivity.profiles.lastIndex)]
                 report("Sharing\n$details\nBypass: ${if (bypass) profileName else "Direct"}")
@@ -518,6 +533,79 @@ class HotspotService : LifecycleService() {
             } catch (e: Exception) { fail("ENGINE_START", e.javaClass.simpleName) }
         }
     }
+    private fun startRadioKeepAlive(session: Int) {
+        keepAliveJob?.cancel()
+        keepAliveJob = null
+        if (!stabilityBoost) return
+        // Keeps the cellular modem warm in RRC_CONNECTED during brief idle gaps to prevent 200-400ms latency spikes.
+        keepAliveJob = lifecycleScope.launch(Dispatchers.IO) {
+            val payload = byteArrayOf(0x00)
+            val target = java.net.InetSocketAddress(java.net.InetAddress.getByAddress(byteArrayOf(1, 1, 1, 1)), 443)
+            while (active && session == epoch) {
+                delay(12_000L)
+                if (!active || session != epoch) break
+                runCatching {
+                    val net = network
+                    java.net.DatagramSocket().use { dg ->
+                        if (upstream != HotspotConfig.UPSTREAM_SYSTEM_VPN && net != null) {
+                            net.bindSocket(dg)
+                        }
+                        dg.send(java.net.DatagramPacket(payload, payload.size, target))
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Live hot-swap of DPI bypass preset/strategy (~100ms) WITHOUT tearing down Wi-Fi Direct,
+     * USB RNDIS/ADB relays, or disconnecting the PC!
+     */
+    private fun hotSwapBypassEngine(newStrategy: Int, newBypass: Boolean, newCustomArgs: String) {
+        if (hotSwapping || !active || stopping) return
+        val session = epoch
+        val address = proxyAddress.ifEmpty { return }
+        val oldEngine = proxy ?: return
+        hotSwapping = true
+        lifecycleScope.launch {
+            try {
+                runCatching { oldEngine.stopProxy() }
+                worker?.join()
+                if (!active || session != epoch) return@launch
+
+                strategy = newStrategy
+                bypass = newBypass
+                customArgs = newCustomArgs
+
+                val newEngine = ByeDpiProxy()
+                val useDefaultRoute = (upstream == HotspotConfig.UPSTREAM_SYSTEM_VPN)
+                newEngine.setUseDefaultRoute(useDefaultRoute)
+                newEngine.setMobileNetwork(if (useDefaultRoute) 0L else (network?.networkHandle ?: 0L))
+                val enginePort = if (usb) USB_BACKEND_PORT else PORT
+                val args = HotspotConfig.buildEngineArgs(address, enginePort, strategy, bypass, customArgs)
+                check(newEngine.prepareProxy(ByeDpiProxyCmdPreferences(args))) { "Hot-swap socket bind failed" }
+                proxy = newEngine
+                hotSwapping = false
+
+                worker = lifecycleScope.launch(Dispatchers.IO) {
+                    if (stabilityBoost) runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) }
+                    val code = newEngine.runPreparedProxy()
+                    withContext(Dispatchers.Main) {
+                        if (active && session == epoch && !hotSwapping) fail("ENGINE_EXIT", "Engine exit $code")
+                    }
+                }
+                appliedConfig = HotspotSettings(this@HotspotService).config
+                record("HOT_SWAP_BYPASS")
+                val profileName = HotspotActivity.profiles[strategy.coerceIn(0, HotspotActivity.profiles.lastIndex)]
+                report("Sharing\nBypass: ${if (bypass) profileName else "Direct"}")
+                foreground()
+            } catch (e: Exception) {
+                hotSwapping = false
+                fail("ENGINE_START", "HotSwap:${e.javaClass.simpleName}")
+            }
+        }
+    }
+
     private fun fail(code: String, technical: String = "") {
         report(code)
         sessionState = SessionState(SessionPhase.FAILED, code, technical)
@@ -526,10 +614,11 @@ class HotspotService : LifecycleService() {
     }
     private fun stopSharing(keepMessage: Boolean = false) {
         if (stopping) return
-        active = false; isActive = false; stopping = true; epoch++
+        active = false; isActive = false; stopping = true; hotSwapping = false; epoch++
         cancelMobileLostGrace()
         cancelDefaultUpstreamTimeout()
         stopSafetyGuards()
+        keepAliveJob?.cancel(); keepAliveJob = null
         val failure = sessionState.takeIf { keepMessage }
         transition(SessionPhase.STOPPING, failure?.error ?: "", failure?.technical ?: "")
         callback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }; callback = null
@@ -562,6 +651,7 @@ class HotspotService : LifecycleService() {
         cancelMobileLostGrace()
         cancelDefaultUpstreamTimeout()
         stopSafetyGuards()
+        keepAliveJob?.cancel(); keepAliveJob = null
         super.onDestroy()
         // Android may destroy a service without the normal Stop action.
         // Cancel the lifecycle first, then shut down the blocking native worker.

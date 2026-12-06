@@ -68,6 +68,7 @@ class HotspotAutomationReceiver : BroadcastReceiver() {
                 .putExtra("min_battery", config.minBatteryPercent)
                 .putExtra("data_limit_mb", config.dataLimitMb)
                 .putExtra("idle_timeout_min", config.idleTimeoutMinutes)
+                .putExtra("stability_boost", config.stabilityBoost)
             runCatching { context.startForegroundService(startIntent) }
                 .onFailure { Log.w("AkisLinkAuto", "Failed to start service: ${it.javaClass.simpleName}") }
         }

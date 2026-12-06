@@ -236,4 +236,19 @@ class HotspotConfigTest {
         assertFalse(UsbInterfaceDetector.isPrivateIpv4("8.8.8.8"))
         assertFalse(UsbInterfaceDetector.isPrivateIpv4("127.0.0.1"))
     }
+
+    @Test fun easyPasswordIs8ReadableWpa2CharsAndConfigJsonRoundTrips() {
+        val pwd = HotspotConfig.generateEasyPassword()
+        assertEquals(8, pwd.length)
+        assertTrue(pwd.none { it in "0O1Il" })
+        working.copy(password = pwd, stabilityBoost = true).validate()
+
+        val cfg = working.copy(password = pwd, stabilityBoost = false, idleTimeoutMinutes = 30)
+        val noPassJson = HotspotSettings.configToJson(cfg, includePassword = false)
+        assertFalse(noPassJson.has("password"))
+        val restored = HotspotSettings.configFromJson(noPassJson, "fallback88")
+        assertEquals("fallback88", restored.password)
+        assertEquals(false, restored.stabilityBoost)
+        assertEquals(30, restored.idleTimeoutMinutes)
+    }
 }

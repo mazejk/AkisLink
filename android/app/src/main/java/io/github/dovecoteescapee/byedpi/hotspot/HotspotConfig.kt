@@ -1,6 +1,7 @@
 package io.github.dovecoteescapee.byedpi.hotspot
 
 import io.github.dovecoteescapee.byedpi.utility.shellSplit
+import java.security.SecureRandom
 import java.util.Locale
 
 data class HotspotConfig(
@@ -14,7 +15,8 @@ data class HotspotConfig(
     val httpProxy: Boolean = true,
     val minBatteryPercent: Int = 0,
     val dataLimitMb: Int = 0,
-    val idleTimeoutMinutes: Int = 0
+    val idleTimeoutMinutes: Int = 0,
+    val stabilityBoost: Boolean = true
 ) {
     companion object {
         const val PRESET_DEFAULT = 0
@@ -38,7 +40,19 @@ data class HotspotConfig(
 
         const val DEFAULT_MAX_CONNECTIONS = 2048
         const val DEFAULT_BUFFER_SIZE = 65536
+        const val DEFAULT_PASSWORD_LENGTH = 8
+        private const val EASY_PASSWORD_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
         private const val MAX_CUSTOM_ARGS_LENGTH = 256
+
+        fun generateEasyPassword(length: Int = DEFAULT_PASSWORD_LENGTH): String {
+            val safeLen = length.coerceIn(8, 12)
+            val rng = SecureRandom()
+            val out = CharArray(safeLen)
+            for (i in 0 until safeLen) {
+                out[i] = EASY_PASSWORD_CHARS[rng.nextInt(EASY_PASSWORD_CHARS.length)]
+            }
+            return String(out)
+        }
 
         private val forbiddenLongFlags = setOf("--ip", "--port", "--protect-path", "--help", "--version")
         private val forbiddenShortFlags = setOf('i', 'p', 'P', 'h', 'v')
@@ -134,7 +148,7 @@ data class HotspotConfig(
     }
 
     // Never include the password in logs, reports or exception messages.
-    override fun toString() = "HotspotConfig(band=$band, strategy=$strategy, bypass=$bypass, upstream=$upstream, httpProxy=$httpProxy, minBattery=$minBatteryPercent, dataLimitMb=$dataLimitMb, idleMin=$idleTimeoutMinutes)"
+    override fun toString() = "HotspotConfig(band=$band, strategy=$strategy, bypass=$bypass, upstream=$upstream, httpProxy=$httpProxy, minBattery=$minBatteryPercent, dataLimitMb=$dataLimitMb, idleMin=$idleTimeoutMinutes, stability=$stabilityBoost)"
 }
 
 enum class SessionPhase { STOPPED, WAIT_MOBILE, CREATE_HOTSPOT, START_FORWARDER, READY, STOPPING, FAILED }
