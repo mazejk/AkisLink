@@ -1,19 +1,19 @@
 # AkisLink
 
-**Author:** [mazejk](https://github.com/mazejk) • **Latest Release:** [AkisLink v3.0.1](https://github.com/mazejk/AkisLink/releases/latest) • **Wiki:** [English](wiki/Home.md) / [Türkçe](wiki/Ana-Sayfa-TR.md) ([GitHub Wiki](https://github.com/mazejk/AkisLink/wiki))
+**Author:** [mazejk](https://github.com/mazejk) • **Latest Release:** [AkisLink v3.0.2](https://github.com/mazejk/AkisLink/releases/latest) • **Wiki:** [English](wiki/Home.md) / [Türkçe](wiki/Ana-Sayfa-TR.md) ([GitHub Wiki](https://github.com/mazejk/AkisLink/wiki))
 
 Rootless phone-to-PC (and multi-device) mobile internet sharing over **Wi-Fi Direct**, **USB Direct (No ADB)**, or **USB ADB**, with optional live-switchable **ByeDPI** DPI bypass. No remote VPN server is used.
 
 - **Android host app** (`Android 10+`, ARM64, 16 KB page-aligned): forwards TCP + UDP over **Mobile Data**, **Wi-Fi Repeater**, or an **Active Phone VPN** across **Wi-Fi Hotspot**, **USB Direct (No ADB / RNDIS — fastest)**, or **USB ADB (zero-alloc UoT v2)**. Exposes **SOCKS5 (`:1080`)** with 512 KB UDP buffers and an **HTTP/HTTPS + Auto-Proxy (`proxy.pac`) + Setup Portal + Apple `.mobileconfig` server (`:8080`)** for zero-app sharing to iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, and Smart TVs. Includes **live DPI preset hot-swap** (no disconnect), 8-character readable Wi-Fi passwords, **Connection Stability Boost**, First-Run Setup Wizard, Simple & Advanced Mode, named Profiles + JSON import/export, Quick Settings tile, Wi-Fi QR pairing, Smart Auto-Bypass, carrier strategy tester, connected device names, battery/data/idle auto-stop guards, dynamic app shortcuts, and opt-in Tasker/MacroDroid automation.
 - **Native Windows desktop app** (`.NET 10` compiled C# WPF + optional Background Service): supports **Full Device TUN mode** (`endpoint_independent_nat`, DNS caching, selectable Mixed/gVisor/System stack, optional Background Service for zero UAC prompts) and **System Proxy mode (zero Administrator rights needed)** for locked work/school PCs. Includes First-Run Setup Wizard, **Simple & Advanced Mode**, **Wi-Fi Hotspot** (with 1-click **Join Wi-Fi**), **USB Direct (No ADB)** auto-detection, **USB ADB**, **SplitWire Include-Only Dual-Network mode** with a visual running-apps picker + Discord/Browsers/Gaming presets, **Block Ads & Telemetry**, Auto-Connect, Start with Windows, live speed sparkline, Data Saver (OFF by default), **Network Doctor** (3x HTTPS latency + jitter + RFC 5389 STUN UDP check), local session history, named Profiles + JSON import/export, per-section resets, 1-click in-app updater, and an Inno Setup 6 installer.
 
-## Downloads (v3.0.1)
+## Downloads (v3.0.2)
 
 Visit **[GitHub Releases](https://github.com/mazejk/AkisLink/releases/latest)** to download:
 
-- **Windows 1-Click Installer (`AkisLink-3.0.1-setup-x64.exe`)** — Recommended. Self-contained (no `.NET` or separate `sing-box.exe` download needed). Optionally installs the Background Routing Service to eliminate repeated UAC prompts.
-- **Windows Portable ZIP (`AkisLink-3.0.1-windows-portable-x64.zip`)** — Extract and run `AkisLink.exe` directly with no installation.
-- **Android APK (`AkisLink-3.0.1*.apk`)** — Android 10+, ARM64, 16 KB page-aligned.
+- **Windows 1-Click Installer (`AkisLink-3.0.2-setup-x64.exe`)** — Recommended. Self-contained (no `.NET` or separate `sing-box.exe` download needed). Optionally installs the Background Routing Service to eliminate repeated UAC prompts.
+- **Windows Portable ZIP (`AkisLink-3.0.2-windows-portable-x64.zip`)** — Extract and run `AkisLink.exe` directly with no installation.
+- **Android APK (`AkisLink-3.0.2*.apk`)** — Android 10+, ARM64, 16 KB page-aligned.
 - **`SHA256SUMS.txt`** — Checksums for all release files.
 
 ## Getting connected

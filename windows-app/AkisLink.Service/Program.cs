@@ -16,6 +16,9 @@ internal static class Program
 
         if (args.Length > 0 && args[0].Equals("--service", StringComparison.OrdinalIgnoreCase))
         {
+            // Ensure the Windows service has no attached console so AttachConsole + CTRL_BREAK_EVENT
+            // always reaches sing-box.exe's hidden console for clean Wintun teardown.
+            ProcessNative.DetachOwnConsole();
             Directory.CreateDirectory(runtimeDir);
             using var controller = new RoutingController(baseDir, runtimeDir);
             using var pipe = new PipeServer(controller);
@@ -60,6 +63,8 @@ internal static class Program
 
         if (args.Length >= 2 && args[0].Equals("--worker", StringComparison.OrdinalIgnoreCase))
         {
+            // Detach hidden console so AttachConsole + CTRL_BREAK_EVENT can gracefully stop sing-box.exe.
+            ProcessNative.DetachOwnConsole();
             // One-shot elevated portable worker mode (used when background service is not installed).
             string settingsPath = Path.GetFullPath(args[1]);
             string userRuntime = Path.GetDirectoryName(settingsPath) ?? SettingsStore.GetRuntimeDirectory();

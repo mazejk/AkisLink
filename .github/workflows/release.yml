@@ -217,6 +217,7 @@ jobs:
           3. **Bağlanın:** **Wi-Fi**, **USB Doğrudan (ADB'siz, en hızlı)** veya **USB ADB** seçip bağlanın.
 
           ### Highlights
+          - **Fixed Windows Disconnect orphan Wintun adapter bug:** `sing-box` now shuts down gracefully via `CTRL_BREAK_EVENT` inside a guaranteed `finally` block (with orphan cleanup fallback), ensuring the virtual Ethernet adapter and Windows routes are always removed cleanly on Disconnect!
           - **True RFC 1928 Multi-Destination SOCKS5 UDP** in Android ByeDPI — fixes WebRTC packet-loss tests (`packetlosstest.com`), Discord ICE/voice, and multi-server gaming UDP while keeping Full-Cone NAT (`endpoint_independent_nat`) enabled!
           - **Clean Android App Name** (removed `(Dev)` suffix from CI builds) + English default across Windows, Android, Setup Wizards, and Windows Installer (with full **Türkçe** support)
           - **First-Run Setup Wizard + Simple / Advanced Mode** on both Windows & Android (calm everyday language in Simple Mode; re-runnable wizard anytime from Settings)

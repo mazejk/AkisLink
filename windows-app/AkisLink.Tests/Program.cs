@@ -38,6 +38,7 @@ internal static class Program
         await RunAsync("WindowsProxyManager override builder and live PAC probe", TestWindowsProxyManagerAsync);
         await RunAsync("TelemetryClient loopback HTTP + Bearer auth", TestTelemetryLoopbackAsync);
         await RunAsync("Named Pipe RPC round-trip (PipeServer <-> PipeClient)", TestNamedPipeRpcAsync);
+        await RunAsync("ProcessNative graceful sing-box CTRL_BREAK shutdown (zero orphan)", TestGracefulSingBoxShutdownAsync);
 
         Console.WriteLine($"RESULT: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
@@ -542,6 +543,70 @@ internal static class Program
         {
             await server.StopAsync();
             try { Directory.Delete(tmpRuntime, true); } catch { }
+        }
+    }
+
+    private static async Task TestGracefulSingBoxShutdownAsync()
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"akislink-stop-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            using (var ctrl = new RoutingController(tmpDir, tmpDir))
+            {
+                await ctrl.StopAsync();
+                Assert(ctrl.CurrentStatus.Phase == "STOPPED", $"Expected STOPPED, got {ctrl.CurrentStatus.Phase}");
+            }
+
+            if (string.IsNullOrWhiteSpace(_singBoxPath) || !File.Exists(_singBoxPath)) return;
+
+            var (freePort, _) = SingBoxConfigBuilder.AllocateLoopbackApiCredentials();
+            string cfgPath = Path.Combine(tmpDir, "loopback-test.json");
+            string outLog = Path.Combine(tmpDir, "out.log");
+            string errLog = Path.Combine(tmpDir, "err.log");
+            string cfgJson = $$"""
+                {
+                  "log": { "level": "info" },
+                  "inbounds": [
+                    { "type": "socks", "tag": "test-in", "listen": "127.0.0.1", "listen_port": {{freePort}} }
+                  ],
+                  "outbounds": [
+                    { "type": "direct", "tag": "direct" }
+                  ]
+                }
+                """;
+            File.WriteAllText(cfgPath, cfgJson, new UTF8Encoding(false));
+
+            using var proc = ProcessNative.StartHiddenConsoleProcess(_singBoxPath, $"run -c \"{cfgPath}\"", tmpDir, outLog, errLog);
+            int pid = proc.Id;
+            await Task.Delay(700);
+            Assert(ProcessNative.IsProcessAlive(pid, "sing-box"), "sing-box did not stay running for graceful-stop test");
+
+            // Simulate the exact race where the Process wrapper is disposed before stop runs.
+            proc.Dispose();
+            Assert(ProcessNative.IsProcessAlive(pid, "sing-box"), "Disposing Process wrapper should not hide live engine");
+
+            if (Console.IsOutputRedirected) ProcessNative.DetachOwnConsole();
+            var sw = Stopwatch.StartNew();
+            bool stopped = await ProcessNative.TerminateGracefullyAsync(pid, 3500);
+            sw.Stop();
+            Assert(stopped && !ProcessNative.IsProcessAlive(pid, "sing-box"), $"sing-box PID {pid} survived graceful shutdown!");
+
+            static string ReadShared(string path)
+            {
+                if (!File.Exists(path)) return "";
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var sr = new StreamReader(fs, Encoding.UTF8);
+                return sr.ReadToEnd();
+            }
+            string combined = ReadShared(outLog) + "\n" + ReadShared(errLog);
+            Assert(combined.Contains("sing-box started", StringComparison.OrdinalIgnoreCase),
+                $"Expected sing-box start log, got: {combined}");
+            Console.WriteLine($"       (live sing-box stopped in {sw.ElapsedMilliseconds} ms; log tail: {combined.Trim().Replace("\r", "").Replace("\n", " | ")})");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
         }
     }
 }

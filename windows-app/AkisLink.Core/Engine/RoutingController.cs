@@ -16,6 +16,7 @@ public sealed class RoutingController : IDisposable
     private CancellationTokenSource? _sessionCts;
     private Task? _sessionTask;
     private Process? _singBox;
+    private int _singBoxPid;
     private SessionStatus _status = new();
 
     public RoutingController(string baseDirectory, string runtimeDirectory)
@@ -32,7 +33,7 @@ public sealed class RoutingController : IDisposable
             lock (_gate)
             {
                 var snap = CloneStatus(_status);
-                if (snap.Phase == "ROUTING_READY" && (_singBox == null || _singBox.HasExited))
+                if (snap.Phase == "ROUTING_READY" && (_singBoxPid <= 0 || !ProcessNative.IsProcessAlive(_singBoxPid, "sing-box")))
                 {
                     snap.Phase = "STOPPED";
                 }
@@ -73,22 +74,33 @@ public sealed class RoutingController : IDisposable
     {
         CancellationTokenSource? cts;
         Task? task;
-        Process? proc;
+        int trackedPid;
         lock (_gate)
         {
             cts = _sessionCts;
             task = _sessionTask;
-            proc = _singBox;
+            trackedPid = _singBoxPid;
         }
+        // Cancel the monitoring loop; RunSessionAsync's finally block performs graceful sing-box teardown.
         try { cts?.Cancel(); } catch { }
-        try
-        {
-            if (proc != null && !proc.HasExited) proc.Kill(entireProcessTree: true);
-        }
-        catch { }
         if (task != null)
         {
-            try { await task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); } catch { }
+            try { await task.WaitAsync(TimeSpan.FromSeconds(7)).ConfigureAwait(false); } catch { }
+        }
+        // Belt-and-suspenders: guarantee neither the tracked PID nor any orphaned AkisLink sing-box.exe remains alive.
+        if (trackedPid > 0 && ProcessNative.IsProcessAlive(trackedPid, "sing-box"))
+        {
+            await ProcessNative.TerminateGracefullyAsync(trackedPid, 3000).ConfigureAwait(false);
+        }
+        string? singBoxPath = FindSingBoxPath();
+        if (singBoxPath != null)
+        {
+            await CleanupOrphanedSingBoxAsync(singBoxPath, CancellationToken.None).ConfigureAwait(false);
+        }
+        lock (_gate)
+        {
+            _singBox = null;
+            _singBoxPid = 0;
         }
         UpdateStatus("STOPPED", "", 0, 0, "", "", "");
     }
@@ -114,6 +126,10 @@ public sealed class RoutingController : IDisposable
         string resolvedAdapter = "Wi-Fi";
         string? serverOverride = null;
         Guid adapterGuid = Guid.Empty;
+        Process? proc = null;
+        int enginePid = 0;
+        bool engineFailed = false;
+        bool engineExitedUnexpectedly = false;
 
         try
         {
@@ -212,23 +228,21 @@ public sealed class RoutingController : IDisposable
 
             string logPath = Path.Combine(_runtimeDirectory, "client.log");
             string errPath = Path.Combine(_runtimeDirectory, "client-error.log");
-            var psi = new ProcessStartInfo(singBoxPath, $"run -c \"{configPath}\"")
+            proc = ProcessNative.StartHiddenConsoleProcess(
+                singBoxPath,
+                $"run -c \"{configPath}\"",
+                _runtimeDirectory,
+                logPath,
+                errPath);
+            enginePid = proc.Id;
+            lock (_gate)
             {
-                WorkingDirectory = _runtimeDirectory,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-
-            using var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start sing-box");
-            lock (_gate) _singBox = proc;
-
-            _ = RedirectToFileAsync(proc.StandardOutput, logPath);
-            _ = RedirectToFileAsync(proc.StandardError, errPath);
+                _singBox = proc;
+                _singBoxPid = enginePid;
+            }
 
             string startedUtc = DateTime.UtcNow.ToString("o");
-            UpdateStatus("ROUTING_READY", "", proc.Id, built.ApiPort, built.ApiSecret, startedUtc, settings.ConnectionFingerprint());
+            UpdateStatus("ROUTING_READY", "", enginePid, built.ApiPort, built.ApiSecret, startedUtc, settings.ConnectionFingerprint());
 
             int disconnectStreak = 0;
             while (!proc.HasExited && !ct.IsCancellationRequested)
@@ -273,28 +287,48 @@ public sealed class RoutingController : IDisposable
                 }
             }
 
-            bool failed = proc.HasExited && proc.ExitCode != 0 && !ct.IsCancellationRequested;
-            if (!proc.HasExited)
-            {
-                try { proc.Kill(entireProcessTree: true); } catch { }
-                try { await proc.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false); } catch { }
-            }
-            UpdateStatus(failed ? "FAILED" : "STOPPED", failed ? "ENGINE_EXIT" : "");
+            engineExitedUnexpectedly = proc.HasExited && proc.ExitCode != 0 && !ct.IsCancellationRequested;
         }
         catch (OperationCanceledException)
         {
-            UpdateStatus("STOPPED", "");
+            // Expected on Disconnect; finally guarantees graceful sing-box teardown before reporting STOPPED.
         }
         catch
         {
-            UpdateStatus("FAILED", "ROUTING_FAILED");
+            engineFailed = true;
         }
         finally
         {
-            lock (_gate) _singBox = null;
+            // ALWAYS shut down sing-box gracefully (so Wintun adapter & Windows routes are cleanly removed)
+            // BEFORE disposing the Process handle or reporting STOPPED to the UI!
+            if (enginePid > 0)
+            {
+                await ProcessNative.TerminateGracefullyAsync(enginePid, 3500).ConfigureAwait(false);
+            }
+            lock (_gate)
+            {
+                _singBox = null;
+                _singBoxPid = 0;
+            }
+            try { proc?.Dispose(); } catch { }
             if (adbForwarded && adbPath != null)
             {
                 try { await AdbHelper.RunAsync(adbPath, $"forward --remove tcp:{settings.Port}", CancellationToken.None).ConfigureAwait(false); } catch { }
+            }
+            if (engineExitedUnexpectedly)
+            {
+                UpdateStatus("FAILED", "ENGINE_EXIT");
+            }
+            else if (engineFailed)
+            {
+                UpdateStatus("FAILED", "ROUTING_FAILED");
+            }
+            else
+            {
+                // Preserve specific earlier failure codes (e.g., WIFI_TIMEOUT, PHONE_UNREACHABLE) if set before engine start.
+                bool alreadyFailed;
+                lock (_gate) alreadyFailed = _status.Phase == "FAILED";
+                if (!alreadyFailed) UpdateStatus("STOPPED", "");
             }
         }
     }
@@ -312,8 +346,7 @@ public sealed class RoutingController : IDisposable
                     string? img = ProcessNative.GetProcessImagePath(proc.Id);
                     if (img != null && Path.GetFullPath(img).Equals(fullTarget, StringComparison.OrdinalIgnoreCase))
                     {
-                        proc.Kill(entireProcessTree: true);
-                        try { await proc.WaitForExitAsync(ct).ConfigureAwait(false); } catch { }
+                        await ProcessNative.TerminateGracefullyAsync(proc.Id, 2500).ConfigureAwait(false);
                         killedAny = true;
                     }
                 }
@@ -416,19 +449,6 @@ public sealed class RoutingController : IDisposable
         return proc.ExitCode == 0;
     }
 
-    private static async Task RedirectToFileAsync(StreamReader reader, string path)
-    {
-        try
-        {
-            await using var writer = new StreamWriter(path, false, new UTF8Encoding(false)) { AutoFlush = true };
-            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
-            {
-                await writer.WriteLineAsync(line).ConfigureAwait(false);
-            }
-        }
-        catch { }
-    }
-
     private void UpdateStatus(string phase, string code = "", int pid = 0, int apiPort = 0, string apiSecret = "", string startedUtc = "", string fingerprint = "")
     {
         SessionStatus snapshot;
@@ -469,8 +489,13 @@ public sealed class RoutingController : IDisposable
 
     public void Dispose()
     {
+        int pid;
+        lock (_gate) pid = _singBoxPid;
         try { _sessionCts?.Cancel(); } catch { }
-        try { if (_singBox != null && !_singBox.HasExited) _singBox.Kill(entireProcessTree: true); } catch { }
+        if (pid > 0 && ProcessNative.IsProcessAlive(pid, "sing-box"))
+        {
+            try { ProcessNative.TerminateGracefullyAsync(pid, 2500).GetAwaiter().GetResult(); } catch { }
+        }
         _sessionCts?.Dispose();
     }
 }

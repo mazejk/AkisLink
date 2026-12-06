@@ -1377,16 +1377,28 @@ public partial class MainWindow : Window
         }
         if (_serviceAvailable)
         {
-            await PipeClient.SendAsync(new PipeCommand { Action = "stop" }, timeoutMs: 3000);
+            await PipeClient.SendAsync(new PipeCommand { Action = "stop" }, timeoutMs: 8000);
         }
         else
         {
+            // Also try the service pipe in case AkisLinkService was briefly unavailable on the last poll.
+            try { await PipeClient.SendAsync(new PipeCommand { Action = "stop" }, timeoutMs: 1500); } catch { }
             try
             {
                 File.WriteAllText(Path.Combine(_runtimeDir, "native-stop-request"), "stop");
             }
             catch { }
+            if (_portableWorker != null && !_portableWorker.HasExited)
+            {
+                try
+                {
+                    using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    await _portableWorker.WaitForExitAsync(waitCts.Token);
+                }
+                catch { }
+            }
         }
+        await PollTickAsync();
         UpdateUiState();
     }
 
