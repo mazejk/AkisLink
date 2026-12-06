@@ -115,6 +115,7 @@ class HotspotConfigTest {
         }
         val codes = listOf(
             "WIFI_LOST", "WIFI_OFF", "MOBILE_LOST", "MOBILE_UNAVAILABLE", "MOBILE_REQUEST",
+            "UPSTREAM_WIFI_UNAVAILABLE", "UPSTREAM_VPN_UNAVAILABLE", "BATTERY_LOW", "DATA_LIMIT",
             "WIFI_PERMISSION", "WIFI_UNSUPPORTED", "WIFI_INIT", "WIFI_SERVICE",
             "GROUP_CONFLICT", "NO_GROUP", "GROUP_TIMEOUT", "GROUP_BAND", "GROUP_CREATE",
             "ENGINE_EXIT", "ENGINE_START", "UNKNOWN"
@@ -165,5 +166,42 @@ class HotspotConfigTest {
         val decodedV6 = UotCodec.readPacketFrame(java.io.DataInputStream(java.io.ByteArrayInputStream(v6Frame)), false)
         assertEquals(443, decodedV6.destination?.port)
         assertArrayEquals(payload, decodedV6.payload)
+    }
+
+    @Test fun httpProxyProtocolValidatesTargetsBlocksLoopbackAndBuildsPac() {
+        val okConnect = HttpProxyProtocol.parseConnectTarget("example.com:443")
+        assertNotNull(okConnect)
+        assertEquals("example.com", okConnect!!.host)
+        assertEquals(443, okConnect.port)
+
+        val okIpv6 = HttpProxyProtocol.parseConnectTarget("[2606:4700:4700::1111]:443")
+        assertNotNull(okIpv6)
+        assertEquals("2606:4700:4700::1111", okIpv6!!.host)
+
+        for (bad in listOf("127.0.0.1:8080", "localhost:1080", "[::1]:443", "0177.0.0.1:80", "2130706433:80", "0x7f000001:80", "example.com:0", "example.com")) {
+            assertNull("Should reject $bad", HttpProxyProtocol.parseConnectTarget(bad))
+        }
+
+        val okHttp = HttpProxyProtocol.parseHttpAbsoluteUri("http://example.com/hello?a=1")
+        assertNotNull(okHttp)
+        assertEquals("example.com", okHttp!!.host)
+        assertEquals(80, okHttp.port)
+        assertEquals("/hello?a=1", okHttp.originPath)
+        assertNull(HttpProxyProtocol.parseHttpAbsoluteUri("http://127.0.0.1:8080/secret"))
+        assertNull(HttpProxyProtocol.parseHttpAbsoluteUri("https://example.com/"))
+
+        assertTrue(HttpProxyProtocol.isPacPath("/proxy.pac", "192.168.49.1", 8080))
+        assertTrue(HttpProxyProtocol.isPacPath("http://192.168.49.1:8080/proxy.pac", "192.168.49.1", 8080))
+        val pac = HttpProxyProtocol.buildPacScript("192.168.49.1", 8080, "192.168.49.1", 1080)
+        assertTrue(pac.contains("PROXY 192.168.49.1:8080; SOCKS5 192.168.49.1:1080; DIRECT"))
+        assertTrue(pac.contains("192.168.0.0"))
+    }
+
+    @Test fun upstreamAndSafetyGuardsValidateProperly() {
+        working.copy(upstream = HotspotConfig.UPSTREAM_WIFI, httpProxy = true, minBatteryPercent = 20, dataLimitMb = 5120).validate()
+        working.copy(upstream = HotspotConfig.UPSTREAM_SYSTEM_VPN, httpProxy = false, minBatteryPercent = 0, dataLimitMb = 0).validate()
+        assertTrue(runCatching { working.copy(upstream = 99).validate() }.isFailure)
+        assertTrue(runCatching { working.copy(minBatteryPercent = 80).validate() }.isFailure)
+        assertTrue(runCatching { working.copy(dataLimitMb = -1).validate() }.isFailure)
     }
 }

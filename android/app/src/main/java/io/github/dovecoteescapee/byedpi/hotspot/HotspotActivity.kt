@@ -33,6 +33,8 @@ class HotspotActivity : Activity() {
             "Fake packet (TTL 8)", "TLS record split", "Multiple splits",
             "Smart Auto OOB", "OOB + UDP fake", "Custom CLI flags"
         )
+        private val batteryGuardValues = intArrayOf(0, 15, 20, 25)
+        private val dataLimitValues = intArrayOf(0, 1024, 2048, 5120, 10240)
     }
     private lateinit var settings: HotspotSettings
     private lateinit var status: TextView
@@ -52,6 +54,10 @@ class HotspotActivity : Activity() {
     private lateinit var customArgs: EditText
     private lateinit var bypass: Switch
     private lateinit var mode: Spinner
+    private lateinit var upstreamSpinner: Spinner
+    private lateinit var httpProxySwitch: Switch
+    private lateinit var batteryGuardSpinner: Spinner
+    private lateinit var dataLimitSpinner: Spinner
     private lateinit var scroll: ScrollView
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var page = 0
@@ -64,6 +70,10 @@ class HotspotActivity : Activity() {
     private var draftBypass = false
     private var draftCustomArgs = ""
     private var draftMode = 0
+    private var draftUpstream = HotspotConfig.UPSTREAM_CELLULAR
+    private var draftHttpProxy = true
+    private var draftMinBattery = 0
+    private var draftDataLimitMb = 0
     private var foregroundColor = Color.BLACK
     private var cardColor = Color.WHITE
     private var lastDiagnosticsText = ""
@@ -86,6 +96,10 @@ class HotspotActivity : Activity() {
             draftBypass = state.getBoolean("draftBypass", draftBypass)
             draftCustomArgs = state.getString("draftCustomArgs", draftCustomArgs)
             draftMode = state.getInt("draftMode", draftMode)
+            draftUpstream = state.getInt("draftUpstream", draftUpstream)
+            draftHttpProxy = state.getBoolean("draftHttpProxy", draftHttpProxy)
+            draftMinBattery = state.getInt("draftMinBattery", draftMinBattery)
+            draftDataLimitMb = state.getInt("draftDataLimitMb", draftDataLimitMb)
         }
         buildScreen()
         if (state == null && BuildConfig.DEBUG && intent.getBooleanExtra("test_start", false)) {
@@ -100,6 +114,8 @@ class HotspotActivity : Activity() {
         draftName = saved.name.removePrefix("DIRECT-AL-").removePrefix("DIRECT-SW-"); draftPassword = saved.password
         draftBand = saved.band; draftStrategy = saved.strategy; draftBypass = saved.bypass; draftCustomArgs = saved.customArgs
         draftMode = if (settings.usbMode) 1 else 0
+        draftUpstream = saved.upstream; draftHttpProxy = saved.httpProxy
+        draftMinBattery = saved.minBatteryPercent; draftDataLimitMb = saved.dataLimitMb
     }
     private fun captureDraft() {
         if (!::name.isInitialized) return
@@ -107,6 +123,10 @@ class HotspotActivity : Activity() {
         draftBand = band.selectedItemPosition; draftStrategy = strategy.selectedItemPosition
         draftBypass = bypass.isChecked; draftCustomArgs = customArgs.text.toString()
         draftMode = mode.selectedItemPosition
+        draftUpstream = upstreamSpinner.selectedItemPosition
+        draftHttpProxy = httpProxySwitch.isChecked
+        draftMinBattery = batteryGuardValues.getOrElse(batteryGuardSpinner.selectedItemPosition) { 0 }
+        draftDataLimitMb = dataLimitValues.getOrElse(dataLimitSpinner.selectedItemPosition) { 0 }
     }
     private fun draft() = HotspotConfig(
         "DIRECT-AL-${name.text.toString().trim()}",
@@ -114,7 +134,11 @@ class HotspotActivity : Activity() {
         band.selectedItemPosition,
         strategy.selectedItemPosition,
         bypass.isChecked,
-        customArgs.text.toString().trim()
+        customArgs.text.toString().trim(),
+        upstreamSpinner.selectedItemPosition,
+        httpProxySwitch.isChecked,
+        batteryGuardValues.getOrElse(batteryGuardSpinner.selectedItemPosition) { 0 },
+        dataLimitValues.getOrElse(dataLimitSpinner.selectedItemPosition) { 0 }
     )
     private fun label(parent: LinearLayout, value: String, size: Float = 15f): TextView = TextView(this).apply {
         text = value; textSize = size; setTextColor(foregroundColor); setPadding(0, dp(6), 0, dp(6)); parent.addView(this)
@@ -200,6 +224,38 @@ class HotspotActivity : Activity() {
         })
         AlertDialog.Builder(this)
             .setTitle(t("Wi-Fi QR pairing", "Wi-Fi QR eşleştirme"))
+            .setView(box)
+            .setPositiveButton(t("Close", "Kapat"), null)
+            .show()
+    }
+    private fun showOtherDevicesDialog() {
+        val host = HotspotService.proxyAddress.ifEmpty { "192.168.49.1" }
+        val httpPort = HotspotConfig.HTTP_PROXY_PORT
+        val httpAddr = "$host:$httpPort"
+        val pacUrl = "http://$host:$httpPort/proxy.pac"
+        val socksAddr = "$host:1080"
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(8))
+        }
+        box.addView(TextView(this).apply {
+            text = t(
+                "Connect an iPhone, iPad, Mac, PlayStation, Xbox, Nintendo Switch, or Smart TV without installing any app:\n\n1. Join this phone's Wi-Fi network.\n2. Open Wi-Fi Proxy settings on the other device.\n3. Enter the Auto-Proxy (PAC) URL or manual HTTP proxy below:",
+                "Hiçbir uygulama kurmadan iPhone, iPad, Mac, PlayStation, Xbox, Nintendo Switch veya Akıllı TV bağlayın:\n\n1. Bu telefonun Wi-Fi ağına katılın.\n2. Diğer cihazda Wi-Fi Proxy ayarlarını açın.\n3. Aşağıdaki Otomatik Proxy (PAC) adresini veya manuel HTTP proxy bilgisini girin:"
+            )
+            textSize = 14f
+        })
+        box.addView(TextView(this).apply {
+            text = "\nAuto-Proxy (PAC): $pacUrl\nHTTP Proxy: $httpAddr\nSOCKS5 Proxy: $socksAddr"
+            setTypeface(Typeface.MONOSPACE)
+            textSize = 13f
+            setPadding(0, dp(6), 0, dp(10))
+        })
+        button(box, t("Copy Auto-Proxy (PAC) URL", "Otomatik Proxy (PAC) adresini kopyala")) { copy("AkisLink PAC", pacUrl) }
+        button(box, t("Copy HTTP Proxy ($httpAddr)", "HTTP Proxy kopyala ($httpAddr)")) { copy("AkisLink HTTP Proxy", httpAddr) }
+        button(box, t("Copy SOCKS5 ($socksAddr)", "SOCKS5 kopyala ($socksAddr)")) { copy("AkisLink SOCKS5", "socks5://$socksAddr") }
+        AlertDialog.Builder(this)
+            .setTitle(t("Other devices (No app needed)", "Diğer cihazlar (Uygulama gerekmez)"))
             .setView(box)
             .setPositiveButton(t("Close", "Kapat"), null)
             .show()
@@ -378,6 +434,37 @@ class HotspotActivity : Activity() {
         label(hotspot, t("Wi-Fi band", "Wi-Fi bandı"))
         band = spinner(hotspot, arrayOf(t("Auto • prefer 5 GHz", "Otomatik • 5 GHz tercih edilir"), t("5 GHz • speed, shorter range", "5 GHz • hız, daha kısa menzil"), t("2.4 GHz • range and compatibility", "2,4 GHz • menzil ve uyumluluk")), draftBand)
         label(hotspot, t("This changes the PC–phone Wi-Fi link, not the cellular data connection.", "Bu ayar mobil veriyi değil, PC–telefon Wi-Fi bağlantısını değiştirir."), 13f)
+        label(hotspot, t("Internet source (Upstream)", "İnternet kaynağı (Yukarı akış)"))
+        upstreamSpinner = spinner(hotspot, arrayOf(
+            t("Mobile data • default (recommended)", "Mobil veri • varsayılan (önerilen)"),
+            t("Wi-Fi Repeater • share phone's Wi-Fi", "Wi-Fi Tekrarlayıcı • telefonun Wi-Fi'ını paylaş"),
+            t("Share active phone VPN • WireGuard / WARP", "Etkin telefon VPN'ini paylaş • WireGuard / WARP")
+        ), draftUpstream.coerceIn(0, HotspotConfig.MAX_UPSTREAM))
+        label(hotspot, t("Mobile data keeps traffic strictly on cellular. Wi-Fi Repeater extends hotel/dorm Wi-Fi. Phone VPN shares an active VPN running on this phone.", "Mobil veri trafiği yalnızca hücresel ağda tutar. Wi-Fi Tekrarlayıcı otel/yurt Wi-Fi'ını paylaşır. Telefon VPN bu telefonda çalışan VPN'i paylaşır."), 13f)
+        httpProxySwitch = Switch(this).apply {
+            text = t("HTTP/HTTPS & Auto-Proxy (PAC) on port 8080", "8080 portunda HTTP/HTTPS ve Otomatik Proxy (PAC)")
+            setTextColor(foregroundColor)
+            isChecked = draftHttpProxy
+            hotspot.addView(this)
+        }
+        label(hotspot, t("Lets iPhone, Mac, PlayStation, Switch, and Smart TVs share your connection with zero app installed.", "iPhone, Mac, PlayStation, Switch ve Akıllı TV'lerin hiçbir uygulama kurmadan bağlanmasını sağlar."), 13f)
+        label(hotspot, t("Low-battery auto-stop guard", "Düşük pil otomatik durdurma koruması"))
+        val battIdx = batteryGuardValues.indexOf(draftMinBattery).coerceAtLeast(0)
+        batteryGuardSpinner = spinner(hotspot, arrayOf(
+            t("Off", "Kapalı"),
+            t("Stop at 15% (when unplugged)", "%15'te durdur (şarjda değilken)"),
+            t("Stop at 20% (when unplugged)", "%20'de durdur (şarjda değilken)"),
+            t("Stop at 25% (when unplugged)", "%25'te durdur (şarjda değilken)")
+        ), battIdx)
+        label(hotspot, t("Session data cap auto-stop", "Oturum veri sınırı otomatik durdurma"))
+        val limitIdx = dataLimitValues.indexOf(draftDataLimitMb).coerceAtLeast(0)
+        dataLimitSpinner = spinner(hotspot, arrayOf(
+            t("Off (Unlimited)", "Kapalı (Sınırsız)"),
+            "1 GB",
+            "2 GB",
+            "5 GB",
+            "10 GB"
+        ), limitIdx)
         bypass = Switch(this).apply { text = t("Bypass restrictions", "Engelleri aş"); setTextColor(foregroundColor); isChecked = draftBypass; hotspot.addView(this) }
         val advanced = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (advancedVisible) View.VISIBLE else View.GONE }
         hotspot.addView(Switch(this).apply {
@@ -413,7 +500,11 @@ class HotspotActivity : Activity() {
         pending = label(root, "", 14f)
         button(settingsPage, t("Save for next start", "Sonraki başlatma için kaydet")) { if (saveSettings()) toast(t("Saved. Applies on the next hotspot start.", "Kaydedildi. Sonraki erişim noktası başlatmasında uygulanır.")) }
         button(settingsPage, t("Discard unsaved edits", "Kaydedilmemiş değişiklikleri iptal et")) { loadSaved(); buildScreen() }
-        button(settingsPage, t("Restore default tuning (draft)", "Varsayılan ayarları geri yükle (taslak)")) { captureDraft(); draftBand = 0; draftStrategy = HotspotConfig.STRATEGY_DIRECT; draftBypass = false; draftCustomArgs = ""; draftMode = 0; buildScreen() }
+        button(settingsPage, t("Restore default tuning (draft)", "Varsayılan ayarları geri yükle (taslak)")) {
+            captureDraft(); draftBand = 0; draftStrategy = HotspotConfig.STRATEGY_DIRECT; draftBypass = false; draftCustomArgs = ""; draftMode = 0
+            draftUpstream = HotspotConfig.UPSTREAM_CELLULAR; draftHttpProxy = true; draftMinBattery = 0; draftDataLimitMb = 0
+            buildScreen()
+        }
         val appearance = card(settingsPage)
         label(appearance, t("Appearance • applies immediately", "Görünüm • hemen uygulanır"), 19f)
         val theme = spinner(appearance, arrayOf(t("System theme", "Sistem teması"), t("Light", "Açık"), t("Dark", "Koyu")), settings.theme)
@@ -428,7 +519,7 @@ class HotspotActivity : Activity() {
         label(help, t("How AkisLink works", "AkisLink nasıl çalışır"), 21f)
         label(help, t("The phone opens cellular TCP/UDP connections for PC traffic. The Windows app creates a temporary network adapter and sends supported app traffic to this phone. No remote VPN server is used. Stop the PC client before joining GSBWIFI or eduroam.", "Telefon, PC trafiği için mobil ağda TCP/UDP bağlantıları açar. Windows uygulaması geçici bir ağ bağdaştırıcısı oluşturur ve desteklenen uygulama trafiğini bu telefona gönderir. Uzak VPN sunucusu kullanılmaz. GSBWIFI veya eduroam'a bağlanmadan önce PC istemcisini durdurun."))
         label(help, t("1. Enable mobile data and Wi-Fi; stop PdaNet sharing.\n2. Start this hotspot.\n3. Join the displayed Wi-Fi on the PC (or scan the QR code on another device).\n4. Open AkisLink on the PC and click Connect.\n5. Use Check internet on the PC to verify.", "1. Mobil veriyi ve Wi-Fi'ı açın; PdaNet paylaşımını durdurun.\n2. Bu erişim noktasını başlatın.\n3. PC'den gösterilen Wi-Fi'a bağlanın (veya diğer cihazda QR kodunu tarayın).\n4. PC'de AkisLink'ı açıp Bağlan'a tıklayın.\n5. Doğrulamak için PC'de İnterneti kontrol et'i kullanın."))
-        label(help, t("Other devices (macOS/Linux/phones) can also join this Wi-Fi network and point their SOCKS5 proxy to 192.168.49.1:1080.", "Diğer cihazlar (macOS/Linux/telefonlar) da bu Wi-Fi ağına katılıp SOCKS5 proxy olarak 192.168.49.1:1080 adresini kullanabilir."))
+        label(help, t("Other devices (iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, Smart TVs) can join this Wi-Fi network without installing any app by using HTTP Proxy 192.168.49.1:8080, Auto-Proxy URL http://192.168.49.1:8080/proxy.pac, or SOCKS5 192.168.49.1:1080.", "Diğer cihazlar (iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, Akıllı TV'ler) hiçbir uygulama kurmadan bu Wi-Fi ağına katılıp HTTP Proxy 192.168.49.1:8080, Otomatik Proxy adresi http://192.168.49.1:8080/proxy.pac veya SOCKS5 192.168.49.1:1080 kullanabilir."))
         val diagnosticCard = card(helpPage)
         label(diagnosticCard, t("Diagnostics", "Tanılama"), 19f); diagnostics = label(diagnosticCard, "", 13f)
         button(diagnosticCard, t("Copy redacted diagnostics", "Gizli bilgiler çıkarılmış tanılamayı kopyala")) { copy(t("Diagnostics", "Tanılama"), diagnosticReport()) }
@@ -439,6 +530,7 @@ class HotspotActivity : Activity() {
         button(diagnosticCard, t("Open app permissions / battery settings", "Uygulama izinlerini / pil ayarlarını aç")) { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))) }
         label(diagnosticCard, "AkisLink ${BuildConfig.VERSION_NAME}", 13f)
         button(home, t("Show Wi-Fi QR code", "Wi-Fi QR kodunu göster")) { showWifiQrDialog() }
+        button(home, t("Other devices (iPhone / Mac / Console)", "Diğer cihazlar (iPhone / Mac / Konsol)")) { showOtherDevicesDialog() }
         button(home, t("Copy current Wi-Fi password", "Mevcut Wi-Fi parolasını kopyala")) {
             copy(t("Hotspot password", "Erişim noktası parolası"), if (HotspotService.isActive) HotspotService.hotspotPassword.ifEmpty { settings.password } else settings.password, true)
         }
@@ -517,6 +609,12 @@ class HotspotActivity : Activity() {
         val frequency = HotspotService.actualFrequency
         return "AkisLink ${BuildConfig.VERSION_NAME}\n${HotspotText.phase(settings.language, session.phase)}\n" +
             t("Actual Wi-Fi frequency: ", "Gerçek Wi-Fi frekansı: ") + (if (frequency > 0) "$frequency MHz" else t("unknown", "bilinmiyor")) + "\n" +
+            t("Upstream source: ", "İnternet kaynağı: ") + when (HotspotService.activeUpstream) {
+                HotspotConfig.UPSTREAM_WIFI -> t("Wi-Fi Repeater", "Wi-Fi Tekrarlayıcı")
+                HotspotConfig.UPSTREAM_SYSTEM_VPN -> t("Phone Active VPN / Default", "Etkin Telefon VPN / Varsayılan")
+                else -> t("Mobile data", "Mobil veri")
+            } + "\n" +
+            t("HTTP/PAC proxy: ", "HTTP/PAC proxy: ") + (HotspotService.httpProxyAddress.ifEmpty { t("off", "kapalı") }) + "\n" +
             t("Connected devices: ", "Bağlı cihazlar: ") + "${HotspotService.connectedClients}\n" +
             t("Battery unrestricted: ", "Pil kısıtlamasız: ") + (if (!isBatteryOptimized()) t("yes", "evet") else t("no", "hayır")) + "\n" +
             t("Cellular IPv6 address detected (reachability not verified): ", "Mobil IPv6 adresi algılandı (erişilebilirlik doğrulanmadı): ") +
@@ -578,6 +676,10 @@ class HotspotActivity : Activity() {
                 .putExtra("strategy", if (bypass.isChecked) strategy.selectedItemPosition else HotspotConfig.STRATEGY_DIRECT)
                 .putExtra("bypass", bypass.isChecked)
                 .putExtra("custom_args", customArgs.text.toString().trim())
+                .putExtra("upstream", upstreamSpinner.selectedItemPosition)
+                .putExtra("http_proxy", httpProxySwitch.isChecked)
+                .putExtra("min_battery", batteryGuardValues.getOrElse(batteryGuardSpinner.selectedItemPosition) { 0 })
+                .putExtra("data_limit_mb", dataLimitValues.getOrElse(dataLimitSpinner.selectedItemPosition) { 0 })
                 .putExtra("test_udp", BuildConfig.DEBUG && intent.getBooleanExtra("test_udp", false)))
         } catch (e: Exception) { error.text = HotspotText.error(settings.language, "ENGINE_START"); toast(error.text.toString()) }
     }
@@ -595,6 +697,8 @@ class HotspotActivity : Activity() {
         outState.putInt("draftBand", draftBand); outState.putInt("draftStrategy", draftStrategy)
         outState.putBoolean("draftBypass", draftBypass); outState.putString("draftCustomArgs", draftCustomArgs)
         outState.putInt("draftMode", draftMode)
+        outState.putInt("draftUpstream", draftUpstream); outState.putBoolean("draftHttpProxy", draftHttpProxy)
+        outState.putInt("draftMinBattery", draftMinBattery); outState.putInt("draftDataLimitMb", draftDataLimitMb)
         super.onSaveInstanceState(outState)
     }
     override fun onResume() { super.onResume(); handler.post(refresh) }

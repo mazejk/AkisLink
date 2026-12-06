@@ -179,7 +179,8 @@ class UotUsbRelay(
     private val listenPort: Int,
     private val backendHost: String,
     private val backendPort: Int,
-    initialNetwork: Network
+    initialNetwork: Network?,
+    private val useDefaultRoute: Boolean = false
 ) {
     private val running = AtomicBoolean(false)
     private val mobileNetwork = AtomicReference<Network?>(initialNetwork)
@@ -288,7 +289,7 @@ class UotUsbRelay(
 
     private fun handleUotSession(client: Socket, input: DataInputStream, out: OutputStream, isV2: Boolean) {
         val net = mobileNetwork.get()
-        if (net == null) {
+        if (!useDefaultRoute && net == null) {
             sendSocksReply(out, 0x03) // Network unreachable
             return
         }
@@ -302,7 +303,9 @@ class UotUsbRelay(
 
         val udp = DatagramSocket()
         try {
-            net.bindSocket(udp)
+            if (!useDefaultRoute && net != null) {
+                net.bindSocket(udp)
+            }
             val fixedRemote = if (request.isConnect) resolveEndpoint(net, request.destination) else null
             if (fixedRemote != null) {
                 udp.connect(fixedRemote)
@@ -366,14 +369,19 @@ class UotUsbRelay(
         }
     }
 
-    private fun resolveEndpoint(network: Network, endpoint: UotCodec.Endpoint): InetSocketAddress? {
+    private fun resolveEndpoint(network: Network?, endpoint: UotCodec.Endpoint): InetSocketAddress? {
         if (endpoint.port <= 0 || endpoint.port > 65535) return null
         val raw = endpoint.rawIp
         if (raw != null) {
             return InetSocketAddress(InetAddress.getByAddress(raw), endpoint.port)
         }
         if (endpoint.host.isEmpty()) return null
-        val resolved = runCatching { network.getAllByName(endpoint.host) }.getOrNull() ?: return null
+        val resolved = if (useDefaultRoute || network == null) {
+            if (!useDefaultRoute) return null
+            runCatching { InetAddress.getAllByName(endpoint.host) }.getOrNull()
+        } else {
+            runCatching { network.getAllByName(endpoint.host) }.getOrNull()
+        } ?: return null
         val chosen = resolved.firstOrNull { it is Inet4Address } ?: resolved.firstOrNull() ?: return null
         return InetSocketAddress(chosen, endpoint.port)
     }

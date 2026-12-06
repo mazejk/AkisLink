@@ -14,6 +14,11 @@ class HotspotSettings(context: Context) {
         .coerceIn(0, HotspotConfig.MAX_STRATEGY)
     val bypass: Boolean get() = prefs.getBoolean("bypass", false)
     val customArgs: String get() = prefs.getString("customArgs", "") ?: ""
+    val upstream: Int get() = prefs.getInt("upstream", HotspotConfig.UPSTREAM_CELLULAR)
+        .coerceIn(0, HotspotConfig.MAX_UPSTREAM)
+    val httpProxy: Boolean get() = prefs.getBoolean("httpProxy", true)
+    val minBatteryPercent: Int get() = prefs.getInt("minBatteryPercent", 0).coerceIn(0, 50)
+    val dataLimitMb: Int get() = prefs.getInt("dataLimitMb", 0).coerceIn(0, 1048576)
     var language: String
         get() = prefs.getString("language", if (Locale.getDefault().language == "tr") "tr" else "en")!!
         set(value) { prefs.edit().putString("language", if (value == "tr") "tr" else "en").apply() }
@@ -23,9 +28,26 @@ class HotspotSettings(context: Context) {
     var usbMode: Boolean
         get() = prefs.getBoolean("usbMode", false)
         set(value) { prefs.edit().putBoolean("usbMode", value).apply() }
-    val config: HotspotConfig get() = HotspotConfig(name, password, band, strategy, bypass, customArgs)
-    fun save(name: String, password: String, band: Int, strategy: Int, bypass: Boolean, customArgs: String = "") {
-        HotspotConfig(name, password, band, strategy, bypass, customArgs).validate()
+    val config: HotspotConfig get() = HotspotConfig(
+        name, password, band, strategy, bypass, customArgs,
+        upstream, httpProxy, minBatteryPercent, dataLimitMb
+    )
+    fun save(
+        name: String,
+        password: String,
+        band: Int,
+        strategy: Int,
+        bypass: Boolean,
+        customArgs: String = "",
+        upstream: Int = this.upstream,
+        httpProxy: Boolean = this.httpProxy,
+        minBatteryPercent: Int = this.minBatteryPercent,
+        dataLimitMb: Int = this.dataLimitMb
+    ) {
+        HotspotConfig(
+            name, password, band, strategy, bypass, customArgs,
+            upstream, httpProxy, minBatteryPercent, dataLimitMb
+        ).validate()
         prefs.edit()
             .putString("name", name)
             .putString("password", password)
@@ -33,7 +55,14 @@ class HotspotSettings(context: Context) {
             .putInt("strategy", strategy)
             .putBoolean("bypass", bypass)
             .putString("customArgs", customArgs.trim())
+            .putInt("upstream", upstream)
+            .putBoolean("httpProxy", httpProxy)
+            .putInt("minBatteryPercent", minBatteryPercent)
+            .putInt("dataLimitMb", dataLimitMb)
             .apply()
     }
-    fun save(config: HotspotConfig) = save(config.name, config.password, config.band, config.strategy, config.bypass, config.customArgs)
+    fun save(config: HotspotConfig) = save(
+        config.name, config.password, config.band, config.strategy, config.bypass, config.customArgs,
+        config.upstream, config.httpProxy, config.minBatteryPercent, config.dataLimitMb
+    )
 }

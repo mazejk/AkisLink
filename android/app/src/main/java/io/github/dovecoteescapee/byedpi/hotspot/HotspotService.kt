@@ -25,6 +25,8 @@ class HotspotService : LifecycleService() {
         @Volatile var hotspotName = "DIRECT-AL-AkisLink"
         @Volatile var hotspotPassword = ""
         @Volatile var proxyAddress = ""
+        @Volatile var httpProxyAddress = ""
+        @Volatile var activeUpstream = HotspotConfig.UPSTREAM_CELLULAR
         @Volatile var mobileIpv6Available = false
         @Volatile var sessionState = SessionState()
         @Volatile var appliedConfig: HotspotConfig? = null
@@ -51,20 +53,25 @@ class HotspotService : LifecycleService() {
             if (tx >= baseTxBytes) sessionTxBytes = tx - baseTxBytes
         }
         private const val PORT = 1080
+        private const val HTTP_PORT = HotspotConfig.HTTP_PROXY_PORT
         private const val USB_BACKEND_PORT = 1081
         private const val MOBILE_HANDOFF_GRACE_MS = 8000L
+        private const val GUARD_CHECK_MS = 2000L
     }
     private val main = Handler(Looper.getMainLooper())
     private lateinit var connectivity: ConnectivityManager
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var network: Network? = null
     private var mobileLostTask: Runnable? = null
+    private var defaultUpstreamTimeoutTask: Runnable? = null
+    private var guardTask: Runnable? = null
     private var p2p: WifiP2pManager? = null
     private var channel: WifiP2pManager.Channel? = null
     private var ownsGroup = false
     private var groupRequested = false
     private var proxy: ByeDpiProxy? = null
     private var usbRelay: UotUsbRelay? = null
+    private var httpBridge: HttpProxyBridge? = null
     private var worker: Job? = null
     private var active = false
     private var stopping = false
@@ -74,6 +81,10 @@ class HotspotService : LifecycleService() {
     private var strategy = HotspotConfig.STRATEGY_DIRECT
     private var bypass = false
     private var customArgs = ""
+    private var upstream = HotspotConfig.UPSTREAM_CELLULAR
+    private var enableHttpProxy = true
+    private var minBatteryPercent = 0
+    private var dataLimitMb = 0
     private var testUdp = false
     private var password = ""
     private var cpuLock: PowerManager.WakeLock? = null
@@ -93,6 +104,49 @@ class HotspotService : LifecycleService() {
     private fun cancelMobileLostGrace() {
         mobileLostTask?.let { main.removeCallbacks(it) }
         mobileLostTask = null
+    }
+    private fun cancelDefaultUpstreamTimeout() {
+        defaultUpstreamTimeoutTask?.let { main.removeCallbacks(it) }
+        defaultUpstreamTimeoutTask = null
+    }
+    private fun stopSafetyGuards() {
+        guardTask?.let { main.removeCallbacks(it) }
+        guardTask = null
+    }
+    private fun startSafetyGuards(session: Int) {
+        stopSafetyGuards()
+        if (minBatteryPercent <= 0 && dataLimitMb <= 0) return
+        val task = object : Runnable {
+            override fun run() {
+                if (!active || session != epoch) return
+                if (minBatteryPercent > 0 && !usb) {
+                    val batt = runCatching { registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+                    if (batt != null) {
+                        val level = batt.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                        val scale = batt.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+                        val plugged = batt.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+                        if (plugged == 0 && level >= 0 && scale > 0) {
+                            val pct = (level * 100) / scale
+                            if (pct <= minBatteryPercent) {
+                                fail("BATTERY_LOW", "$pct% <= $minBatteryPercent%")
+                                return
+                            }
+                        }
+                    }
+                }
+                if (dataLimitMb > 0) {
+                    refreshStats()
+                    val limitBytes = dataLimitMb.toLong() * 1024L * 1024L
+                    if ((sessionRxBytes + sessionTxBytes) >= limitBytes) {
+                        fail("DATA_LIMIT", "$dataLimitMb MB")
+                        return
+                    }
+                }
+                main.postDelayed(this, GUARD_CHECK_MS)
+            }
+        }
+        guardTask = task
+        main.postDelayed(task, GUARD_CHECK_MS)
     }
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -131,7 +185,7 @@ class HotspotService : LifecycleService() {
         active = true; isActive = true
         val savedConfig = HotspotSettings(this).config
         appliedConfig = savedConfig
-        mobileIpv6Available = false; actualFrequency = 0; proxyAddress = ""
+        mobileIpv6Available = false; actualFrequency = 0; proxyAddress = ""; httpProxyAddress = ""
         connectedClients = 0; sessionRxBytes = 0L; sessionTxBytes = 0L
         sessionStartMs = SystemClock.elapsedRealtime()
         val uid = Process.myUid()
@@ -144,14 +198,25 @@ class HotspotService : LifecycleService() {
         strategy = intent.getIntExtra("strategy", savedConfig.strategy).coerceIn(0, HotspotConfig.MAX_STRATEGY)
         bypass = intent.getBooleanExtra("bypass", strategy != HotspotConfig.STRATEGY_DIRECT)
         customArgs = intent.getStringExtra("custom_args") ?: savedConfig.customArgs
+        upstream = intent.getIntExtra("upstream", savedConfig.upstream).coerceIn(0, HotspotConfig.MAX_UPSTREAM)
+        activeUpstream = upstream
+        enableHttpProxy = intent.getBooleanExtra("http_proxy", savedConfig.httpProxy)
+        minBatteryPercent = intent.getIntExtra("min_battery", savedConfig.minBatteryPercent).coerceIn(0, 50)
+        dataLimitMb = intent.getIntExtra("data_limit_mb", savedConfig.dataLimitMb).coerceIn(0, 1048576)
         testUdp = BuildConfig.DEBUG && intent.getBooleanExtra("test_udp", false)
-        report("Waiting for mobile data…")
+        report("Waiting for upstream network…")
         transition(SessionPhase.WAIT_MOBILE)
+        val unavailableCode = when (upstream) {
+            HotspotConfig.UPSTREAM_WIFI -> "UPSTREAM_WIFI_UNAVAILABLE"
+            HotspotConfig.UPSTREAM_SYSTEM_VPN -> "UPSTREAM_VPN_UNAVAILABLE"
+            else -> "MOBILE_UNAVAILABLE"
+        }
         val listener = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(value: Network) {
                 main.post {
                     if (!active || session != epoch) return@post
                     cancelMobileLostGrace()
+                    cancelDefaultUpstreamTimeout()
                     val previous = network
                     network = value
                     mobileIpv6Available = connectivity.getLinkProperties(value)?.linkAddresses?.any {
@@ -159,9 +224,11 @@ class HotspotService : LifecycleService() {
                     } == true
                     val runningEngine = proxy
                     if (runningEngine != null) {
-                        // Seamless cellular handoff (e.g. 5G <-> 4G or tower switch) without restarting Wi-Fi Direct.
-                        runningEngine.setMobileNetwork(value.networkHandle)
-                        usbRelay?.updateMobileNetwork(value)
+                        // Seamless upstream handoff (e.g. 5G <-> 4G or tower switch) without restarting Wi-Fi Direct.
+                        if (upstream != HotspotConfig.UPSTREAM_SYSTEM_VPN) {
+                            runningEngine.setMobileNetwork(value.networkHandle)
+                            usbRelay?.updateMobileNetwork(value)
+                        }
                         record("MOBILE_HANDOFF")
                         return@post
                     }
@@ -175,14 +242,14 @@ class HotspotService : LifecycleService() {
                     if (!active || session != epoch || value != network) return@post
                     network = null
                     if (proxy == null) {
-                        fail("MOBILE_LOST")
+                        fail(if (upstream == HotspotConfig.UPSTREAM_CELLULAR) "MOBILE_LOST" else unavailableCode)
                         return@post
                     }
                     record("MOBILE_INTERRUPTED")
                     cancelMobileLostGrace()
                     val task = Runnable {
                         if (active && session == epoch && network == null) {
-                            fail("MOBILE_LOST")
+                            fail(if (upstream == HotspotConfig.UPSTREAM_CELLULAR) "MOBILE_LOST" else unavailableCode)
                         }
                     }
                     mobileLostTask = task
@@ -190,15 +257,35 @@ class HotspotService : LifecycleService() {
                 }
             }
             override fun onUnavailable() {
-                main.post { if (active && session == epoch) fail("MOBILE_UNAVAILABLE") }
+                main.post { if (active && session == epoch) fail(unavailableCode) }
             }
         }
         callback = listener
         try {
-            val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
-            connectivity.requestNetwork(request, listener, 15000)
+            when (upstream) {
+                HotspotConfig.UPSTREAM_WIFI -> {
+                    val request = NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
+                    connectivity.requestNetwork(request, listener, 15000)
+                }
+                HotspotConfig.UPSTREAM_SYSTEM_VPN -> {
+                    connectivity.registerDefaultNetworkCallback(listener)
+                    val timeout = Runnable {
+                        if (active && session == epoch && network == null) fail(unavailableCode)
+                    }
+                    defaultUpstreamTimeoutTask = timeout
+                    main.postDelayed(timeout, 15000)
+                }
+                else -> {
+                    val request = NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
+                    connectivity.requestNetwork(request, listener, 15000)
+                }
+            }
         } catch (e: Exception) { fail("MOBILE_REQUEST", e.javaClass.simpleName) }
         return START_NOT_STICKY
     }
@@ -331,14 +418,27 @@ class HotspotService : LifecycleService() {
         transition(SessionPhase.START_FORWARDER)
         lifecycleScope.launch {
             try {
-                engine.setMobileNetwork(mobile.networkHandle)
+                val useDefaultRoute = (upstream == HotspotConfig.UPSTREAM_SYSTEM_VPN)
+                engine.setUseDefaultRoute(useDefaultRoute)
+                engine.setMobileNetwork(if (useDefaultRoute) 0L else mobile.networkHandle)
                 val enginePort = if (usb) USB_BACKEND_PORT else PORT
                 val args = HotspotConfig.buildEngineArgs(address, enginePort, strategy, bypass, customArgs)
                 check(engine.prepareProxy(ByeDpiProxyCmdPreferences(args))) { "Proxy socket could not be opened" }
                 if (usb) {
-                    val relay = UotUsbRelay(PORT, "127.0.0.1", USB_BACKEND_PORT, mobile)
+                    val relay = UotUsbRelay(PORT, "127.0.0.1", USB_BACKEND_PORT, if (useDefaultRoute) null else mobile, useDefaultRoute)
                     relay.start()
                     usbRelay = relay
+                }
+                if (enableHttpProxy) {
+                    runCatching {
+                        val bridge = HttpProxyBridge(address, HTTP_PORT, address, PORT)
+                        bridge.start()
+                        httpBridge = bridge
+                        httpProxyAddress = "$address:$HTTP_PORT"
+                    }.onFailure {
+                        Log.w("AkisLinkHotspot", "HTTP/PAC bridge failed to start: ${it.javaClass.simpleName}")
+                        httpProxyAddress = ""
+                    }
                 }
                 cpuLock = getSystemService(PowerManager::class.java)
                     .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AkisLink:Sharing").apply { acquire() }
@@ -353,6 +453,7 @@ class HotspotService : LifecycleService() {
                         if (active && session == epoch) fail("ENGINE_EXIT", "Engine exit $code")
                     }
                 }
+                startSafetyGuards(session)
                 val profileName = HotspotActivity.profiles[strategy.coerceIn(0, HotspotActivity.profiles.lastIndex)]
                 report("Sharing\n$details\nBypass: ${if (bypass) profileName else "Direct"}")
                 transition(SessionPhase.READY)
@@ -376,15 +477,19 @@ class HotspotService : LifecycleService() {
         if (stopping) return
         active = false; isActive = false; stopping = true; epoch++
         cancelMobileLostGrace()
+        cancelDefaultUpstreamTimeout()
+        stopSafetyGuards()
         val failure = sessionState.takeIf { keepMessage }
         transition(SessionPhase.STOPPING, failure?.error ?: "", failure?.technical ?: "")
         callback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }; callback = null
         lifecycleScope.launch {
             val engine = proxy
+            httpBridge?.stop(); httpBridge = null; httpProxyAddress = ""
             usbRelay?.stop(); usbRelay = null
             if (engine != null) {
                 runCatching { engine.stopProxy() }
                 worker?.join()
+                engine.setUseDefaultRoute(false)
                 engine.setMobileNetwork(0)
             }
             worker = null; proxy = null; network = null; isUsbMode = false
@@ -404,10 +509,13 @@ class HotspotService : LifecycleService() {
     override fun onDestroy() {
         isActive = false
         cancelMobileLostGrace()
+        cancelDefaultUpstreamTimeout()
+        stopSafetyGuards()
         super.onDestroy()
         // Android may destroy a service without the normal Stop action.
         // Cancel the lifecycle first, then shut down the blocking native worker.
         runBlocking {
+            httpBridge?.stop(); httpBridge = null; httpProxyAddress = ""
             usbRelay?.stop(); usbRelay = null
             proxy?.let { runCatching { it.stopProxy() } }
             worker?.join()

@@ -14,6 +14,7 @@ class ByeDpiProxy {
     private var fd = -1
 
     external fun setMobileNetwork(handle: Long)
+    external fun setUseDefaultRoute(enable: Boolean)
 
     suspend fun prepareProxy(preferences: ByeDpiProxyPreferences): Boolean =
         createSocket(preferences) >= 0

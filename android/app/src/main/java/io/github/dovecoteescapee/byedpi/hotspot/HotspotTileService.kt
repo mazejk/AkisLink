@@ -53,6 +53,10 @@ class HotspotTileService : TileService() {
             .putExtra("strategy", if (config.bypass) config.strategy else HotspotConfig.STRATEGY_DIRECT)
             .putExtra("bypass", config.bypass)
             .putExtra("custom_args", config.customArgs)
+            .putExtra("upstream", config.upstream)
+            .putExtra("http_proxy", config.httpProxy)
+            .putExtra("min_battery", config.minBatteryPercent)
+            .putExtra("data_limit_mb", config.dataLimitMb)
         runCatching {
             startForegroundService(startIntent)
             syncTile(forceState = Tile.STATE_ACTIVE)

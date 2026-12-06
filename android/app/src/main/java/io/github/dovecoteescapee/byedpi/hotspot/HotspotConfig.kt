@@ -9,13 +9,24 @@ data class HotspotConfig(
     val band: Int,
     val strategy: Int,
     val bypass: Boolean,
-    val customArgs: String = ""
+    val customArgs: String = "",
+    val upstream: Int = UPSTREAM_CELLULAR,
+    val httpProxy: Boolean = true,
+    val minBatteryPercent: Int = 0,
+    val dataLimitMb: Int = 0
 ) {
     companion object {
         const val PRESET_DEFAULT = 0
         const val PRESET_OOB = 1
         const val PRESET_SMART_AUTO = 2
         const val PRESET_CUSTOM = 3
+
+        const val UPSTREAM_CELLULAR = 0
+        const val UPSTREAM_WIFI = 1
+        const val UPSTREAM_SYSTEM_VPN = 2
+        const val MAX_UPSTREAM = 2
+
+        const val HTTP_PROXY_PORT = 8080
 
         const val STRATEGY_DIRECT = 2
         const val STRATEGY_OOB = 8
@@ -109,6 +120,9 @@ data class HotspotConfig(
         require(name.matches(Regex("DIRECT-(?:AL|SW)-[A-Za-z0-9 _-]{1,22}"))) { "NAME" }
         require(password.length in 8..63 && password.all { it.code in 32..126 }) { "PASSWORD" }
         require(band in 0..2 && strategy in 0..MAX_STRATEGY) { "OPTIONS" }
+        require(upstream in 0..MAX_UPSTREAM) { "OPTIONS" }
+        require(minBatteryPercent in 0..50) { "OPTIONS" }
+        require(dataLimitMb in 0..1048576) { "OPTIONS" }
         if (bypass && strategy == STRATEGY_CUSTOM_CLI) {
             val parsed = parseAndValidateCustomArgs(customArgs)
             require(parsed.isNotEmpty()) { "CUSTOM_ARGS" }
@@ -118,7 +132,7 @@ data class HotspotConfig(
     }
 
     // Never include the password in logs, reports or exception messages.
-    override fun toString() = "HotspotConfig(band=$band, strategy=$strategy, bypass=$bypass)"
+    override fun toString() = "HotspotConfig(band=$band, strategy=$strategy, bypass=$bypass, upstream=$upstream, httpProxy=$httpProxy, minBattery=$minBatteryPercent, dataLimitMb=$dataLimitMb)"
 }
 
 enum class SessionPhase { STOPPED, WAIT_MOBILE, CREATE_HOTSPOT, START_FORWARDER, READY, STOPPING, FAILED }
