@@ -1,6 +1,6 @@
 # AkisLink
 
-**Author:** [mazejk](https://github.com/mazejk) • **Latest Release:** [AkisLink v3.0.0](https://github.com/mazejk/AkisLink/releases/latest)
+**Author:** [mazejk](https://github.com/mazejk) • **Latest Release:** [AkisLink v3.0.0](https://github.com/mazejk/AkisLink/releases/latest) • **Wiki:** [English](wiki/Home.md) / [Türkçe](wiki/Ana-Sayfa-TR.md) ([GitHub Wiki](https://github.com/mazejk/AkisLink/wiki))
 
 Rootless phone-to-PC (and multi-device) mobile internet sharing over **Wi-Fi Direct**, **USB Direct (No ADB)**, or **USB ADB**, with optional live-switchable **ByeDPI** DPI bypass. No remote VPN server is used.
 

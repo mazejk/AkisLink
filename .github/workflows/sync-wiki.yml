@@ -1,0 +1,42 @@
+name: Sync Wiki
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "wiki/**"
+  workflow_dispatch:
+
+jobs:
+  sync:
+    name: Sync wiki/ to GitHub Wiki
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Push wiki/ contents to GitHub Wiki
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          WIKI_URL="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.wiki.git"
+          if ! git clone "$WIKI_URL" wiki-remote 2>/dev/null; then
+            echo "::notice::GitHub Wiki is not initialized yet. Open https://github.com/${REPO}/wiki, click 'Create the first page' -> 'Save Page' once, then re-run this workflow."
+            exit 0
+          fi
+          find wiki-remote -maxdepth 1 -name '*.md' -delete
+          cp wiki/*.md wiki-remote/
+          cd wiki-remote
+          git config user.name "mazejk"
+          git config user.email "mazejk@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki is already up to date."
+          else
+            git commit -m "docs(wiki): sync Wiki pages from main"
+            git push origin HEAD
+          fi
