@@ -30,6 +30,29 @@ public partial class App : System.Windows.Application
                 Shutdown(1);
             };
         }
+        else
+        {
+            string prodRuntimeDir = AkisLink.Core.Engine.SettingsStore.GetRuntimeDirectory(smokeTest: false);
+            DispatcherUnhandledException += (_, ex) =>
+            {
+                try { AkisLink.Core.Native.WindowsProxyManager.RestoreIfNeeded(prodRuntimeDir); } catch { }
+                try { System.Windows.MessageBox.Show($"AkisLink encountered an unexpected error:\n\n{ex.Exception.Message}", "AkisLink", MessageBoxButton.OK, MessageBoxImage.Error); } catch { }
+                ex.Handled = true;
+                Shutdown(1);
+            };
+            AppDomain.CurrentDomain.UnhandledException += (_, _) =>
+            {
+                try { AkisLink.Core.Native.WindowsProxyManager.RestoreIfNeeded(prodRuntimeDir); } catch { }
+            };
+            SessionEnding += (_, _) =>
+            {
+                try { AkisLink.Core.Native.WindowsProxyManager.RestoreIfNeeded(prodRuntimeDir); } catch { }
+                if (MainWindow is MainWindow mw)
+                {
+                    mw.HandleSessionEnding();
+                }
+            };
+        }
 
         if (!smokeTest)
         {

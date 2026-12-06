@@ -31,6 +31,7 @@ public partial class MainWindow : Window
     private List<SavedProfile> _profiles = [];
     private readonly DispatcherTimer _pollTimer;
     private readonly NotifyIcon _trayIcon;
+    private Icon? _trayIconHandle;
     private readonly EventWaitHandle? _showWindowEvent;
     private readonly HttpClient _healthHttp;
 
@@ -38,11 +39,18 @@ public partial class MainWindow : Window
     private bool _loadWarning;
     private int _pageIndex;
     private bool _exitRequested;
+    private bool _shutdownCleanupDone;
+    private bool _closingInProgress;
+    private bool _pollInFlight;
+    private bool _connectionOpInFlight;
+    private bool _serviceOpInFlight;
+    private bool _modalDialogOpen;
     private bool _serviceAvailable;
     private bool _active;
     private bool _pending;
     private string _forcedSmokeState = "";
     private string _lastError = "";
+    private string _lastConsumedFailureTimestamp = "";
     private string _healthCode = "UNKNOWN";
     private string _healthAt = "";
     private string _healthReason = "";
@@ -50,6 +58,9 @@ public partial class MainWindow : Window
     private long _healthJitterMs = -1;
     private string _healthUdpSummary = "";
     private bool _healthChecking;
+    private CancellationTokenSource? _healthCheckCts;
+    private CancellationTokenSource? _proxyStartCts;
+    private CancellationTokenSource? _updateDownloadCts;
     private string _lastSessionGen = "";
     private string _lastDiagText = "";
     private string _appliedFingerprint = "";
@@ -72,6 +83,8 @@ public partial class MainWindow : Window
     private string _latestVersionFound = "";
     private bool _proxyModeActive;
     private string _proxyModeHost = "192.168.49.1";
+    private string _proxySessionConnectionMode = "wifi";
+    private string _proxySessionSsid = "";
     private string? _proxyModeAdbPath;
     private string? _proxyModeRndisAdapter;
     private Guid _proxyModeAdapterGuid;
@@ -110,7 +123,14 @@ public partial class MainWindow : Window
         }
         else
         {
-            _settings.StartWithWindows = StartupManager.IsEnabled();
+            string exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "AkisLink.exe");
+            if (StartupManager.IsEnabled() && !StartupManager.IsEnabled(exePath))
+            {
+                // Auto-repair stale Run registry path after moving or upgrading AkisLink.
+                StartupManager.SetEnabled(true, exePath);
+            }
+            _settings.StartWithWindows = StartupManager.IsEnabled(exePath);
+            CleanupStalePortableSessionFile();
         }
         _loadWarning = warn;
         _profiles = ProfileStore.LoadAll(_profilesPath);
@@ -136,7 +156,11 @@ public partial class MainWindow : Window
 
         _trayIcon = new NotifyIcon { Visible = !smokeTest };
         string icoPath = Path.Combine(AppContext.BaseDirectory, "assets", "akislink.ico");
-        if (File.Exists(icoPath)) _trayIcon.Icon = new Icon(icoPath);
+        if (File.Exists(icoPath))
+        {
+            _trayIconHandle = new Icon(icoPath);
+            _trayIcon.Icon = _trayIconHandle;
+        }
         _trayIcon.MouseUp += TrayIcon_MouseUp;
 
         if (!smokeTest)
@@ -173,7 +197,7 @@ public partial class MainWindow : Window
                 Loaded += async (_, _) =>
                 {
                     await PollTickAsync();
-                    if (!_settings.SetupCompleted)
+                    if (!_settings.SetupCompleted && IsLoaded && IsVisible && !_exitRequested)
                     {
                         RunSetupWizard();
                     }
@@ -261,16 +285,20 @@ public partial class MainWindow : Window
         }
     }
 
-    private void RefreshTunAndSplitChoices()
+    private void RefreshTunAndSplitChoices(bool preserveDraft = true)
     {
-        int stackIdx = _settings.TunStack switch { "gvisor" => 1, "system" => 2, _ => 0 };
+        int stackIdx = preserveDraft && TunStackCombo.SelectedIndex >= 0
+            ? TunStackCombo.SelectedIndex
+            : (_settings.TunStack switch { "gvisor" => 1, "system" => 2, _ => 0 });
         TunStackCombo.Items.Clear();
         TunStackCombo.Items.Add(T("Mixed • balanced TCP/UDP speed (default)", "Karışık (Mixed) • dengeli TCP/UDP hızı (varsayılan)"));
         TunStackCombo.Items.Add(T("gVisor • maximum Windows 11 stability", "gVisor • en yüksek Windows 11 kararlılığı"));
         TunStackCombo.Items.Add(T("System • native kernel TCP stack", "Sistem • yerel çekirdek TCP yığını"));
-        TunStackCombo.SelectedIndex = stackIdx;
+        TunStackCombo.SelectedIndex = Math.Clamp(stackIdx, 0, 2);
 
-        int splitIdx = _settings.SplitTunnelMode == "include" ? 1 : 0;
+        int splitIdx = preserveDraft && SplitTunnelModeCombo.SelectedIndex >= 0
+            ? SplitTunnelModeCombo.SelectedIndex
+            : (_settings.SplitTunnelMode == "include" ? 1 : 0);
         SplitTunnelModeCombo.Items.Clear();
         SplitTunnelModeCombo.Items.Add(T(
             "All PC apps via phone • Exclude listed apps (default)",
@@ -278,7 +306,7 @@ public partial class MainWindow : Window
         SplitTunnelModeCombo.Items.Add(T(
             "SplitWire Mode • ONLY listed apps via phone (rest stay on Wi-Fi/Ethernet)",
             "SplitWire Modu • YALNIZCA listedeki uygulamalar telefondan (diğerleri normal ağda kalır)"));
-        SplitTunnelModeCombo.SelectedIndex = splitIdx;
+        SplitTunnelModeCombo.SelectedIndex = Math.Clamp(splitIdx, 0, 1);
     }
 
     private void RefreshHistoryUi()
@@ -342,10 +370,11 @@ public partial class MainWindow : Window
         AdapterCombo.Text = string.IsNullOrWhiteSpace(current) ? _settings.InterfaceAlias : current;
     }
 
-    private void RefreshDnsChoices()
+    private void RefreshDnsChoices(bool preserveDraft = true)
     {
-        int idx = DnsCombo.SelectedIndex;
-        if (idx < 0) idx = Array.IndexOf(SettingsStore.ValidDnsPresets, _settings.DnsPreset);
+        int idx = preserveDraft && DnsCombo.SelectedIndex >= 0
+            ? DnsCombo.SelectedIndex
+            : Array.IndexOf(SettingsStore.ValidDnsPresets, _settings.DnsPreset);
         if (idx < 0) idx = 0;
 
         DnsCombo.Items.Clear();
@@ -355,7 +384,7 @@ public partial class MainWindow : Window
         DnsCombo.Items.Add("AdGuard DoH (94.140.14.14)");
         DnsCombo.Items.Add(T("Plain UDP DNS (1.1.1.1:53)", "Düz UDP DNS (1.1.1.1:53)"));
         DnsCombo.Items.Add(T("Custom DoH (HTTPS URL)", "Özel DoH (HTTPS adresi)"));
-        DnsCombo.SelectedIndex = idx;
+        DnsCombo.SelectedIndex = Math.Clamp(idx, 0, 5);
         UpdateCustomDohVisibility();
     }
 
@@ -436,34 +465,52 @@ public partial class MainWindow : Window
 
     private void RunSetupWizard()
     {
-        var wizard = new SetupWizardWindow(
-            _settings,
-            Resources,
-            onPreviewAppearance: (lang, theme) =>
+        if (_active || _pending || _modalDialogOpen) return;
+        string origLang = _settings.Language;
+        string origTheme = _settings.Theme;
+        _modalDialogOpen = true;
+        try
+        {
+            var wizard = new SetupWizardWindow(
+                _settings,
+                Resources,
+                onPreviewAppearance: (lang, theme) =>
+                {
+                    _settings.Language = lang;
+                    _settings.Theme = theme;
+                    RefreshLanguageAndTheme();
+                })
             {
-                _settings.Language = lang;
-                _settings.Theme = theme;
-                RefreshLanguageAndTheme();
-            })
-        {
-            Owner = this
-        };
+                Owner = this
+            };
 
-        bool? result = wizard.ShowDialog();
-        if (result == true)
-        {
-            _settings = wizard.ResultSettings.Clone();
-            _settings.SetupCompleted = true;
-            SaveCurrentSettings();
-            PopulateControlsFromSettings();
-            RefreshLanguageAndTheme();
-            ValidationText.Text = T("Setup completed! You are ready to connect.", "Kurulum tamamlandı! Bağlanmaya hazırsınız.");
+            bool? result = wizard.ShowDialog();
+            if (result == true)
+            {
+                bool keepStartWithWin = _settings.StartWithWindows;
+                _settings = wizard.ResultSettings.Clone();
+                _settings.StartWithWindows = keepStartWithWin;
+                _settings.SetupCompleted = true;
+                SaveCurrentSettings();
+                PopulateControlsFromSettings();
+                RefreshDnsChoices(preserveDraft: false);
+                RefreshTunAndSplitChoices(preserveDraft: false);
+                RefreshLanguageAndTheme();
+                ValidationText.Text = T("Setup completed! You are ready to connect.", "Kurulum tamamlandı! Bağlanmaya hazırsınız.");
+            }
+            else
+            {
+                // Roll back live-previewed appearance on cancel/skip so canceling never mutates saved choices.
+                _settings.Language = origLang;
+                _settings.Theme = origTheme;
+                _settings.SetupCompleted = true;
+                SaveCurrentSettings();
+                RefreshLanguageAndTheme();
+            }
         }
-        else
+        finally
         {
-            _settings.SetupCompleted = true;
-            SaveCurrentSettings();
-            RefreshLanguageAndTheme();
+            _modalDialogOpen = false;
         }
     }
 
@@ -650,9 +697,24 @@ public partial class MainWindow : Window
 
     private async Task PollTickAsync()
     {
-        if (_showWindowEvent != null && _showWindowEvent.WaitOne(0))
+        if (_pollInFlight || _closingInProgress) return;
+        _pollInFlight = true;
+        try
         {
-            RestoreWindow();
+            await PollTickCoreAsync();
+        }
+        catch { }
+        finally
+        {
+            _pollInFlight = false;
+        }
+    }
+
+    private async Task PollTickCoreAsync()
+    {
+        if (_showWindowEvent != null)
+        {
+            try { if (_showWindowEvent.WaitOne(0)) RestoreWindow(); } catch (ObjectDisposedException) { return; }
         }
 
         SessionStatus? liveStatus = null;
@@ -684,18 +746,25 @@ public partial class MainWindow : Window
         }
         else if (liveStatus != null)
         {
-            // When connected to Background Service over Named Pipe, the service itself verifies _singBox live state.
-            // In portable UAC mode, use PROCESS_QUERY_LIMITED_INFORMATION so non-elevated UI can inspect elevated sing-box.exe.
             bool engineAlive = _serviceAvailable || IsEngineRunning(liveStatus.EnginePid);
+            bool workerAlive = _serviceAvailable || IsPortableWorkerAlive(liveStatus);
             _active = liveStatus.Phase == "ROUTING_READY" && engineAlive;
-            _pending = liveStatus.Phase is "STARTING" or "WAIT_WIFI" or "WAIT_USB";
+            _pending = (liveStatus.Phase is "STARTING" or "WAIT_WIFI" or "WAIT_USB") && workerAlive;
+            if (!_active && !_pending && !_serviceAvailable && (liveStatus.Phase is "STARTING" or "WAIT_WIFI" or "WAIT_USB" or "ROUTING_READY"))
+            {
+                // Stale portable session file from a crashed/killed --worker: clear so app never deadlocks in Connecting.
+                DeletePortableSessionFile();
+                DisposePortableWorker();
+            }
             _appliedFingerprint = liveStatus.AppliedFingerprint ?? "";
             _apiPort = liveStatus.ApiPort;
             _apiSecret = liveStatus.ApiSecret ?? "";
             _startedUtc = DateTime.TryParse(liveStatus.StartedUtc, out var dt) ? dt.ToUniversalTime() : null;
-            if (!_active && liveStatus.Phase == "FAILED" && !string.IsNullOrEmpty(liveStatus.Code))
+            if (!_active && liveStatus.Phase == "FAILED" && !string.IsNullOrEmpty(liveStatus.Code)
+                && !string.Equals(liveStatus.Timestamp, _lastConsumedFailureTimestamp, StringComparison.Ordinal))
             {
                 _lastError = liveStatus.Code;
+                _lastConsumedFailureTimestamp = liveStatus.Timestamp ?? "";
             }
         }
         else
@@ -704,7 +773,7 @@ public partial class MainWindow : Window
             if (_portableWorker is { HasExited: true })
             {
                 _pending = false;
-                _portableWorker = null;
+                DisposePortableWorker();
             }
         }
 
@@ -746,6 +815,7 @@ public partial class MainWindow : Window
         string gen = _active ? $"{(_proxyModeActive ? "proxy" : _apiPort.ToString())}:{_startedUtc?.Ticks}" : "";
         if (_lastSessionGen != gen)
         {
+            CancelHealthCheck();
             _healthCode = "UNKNOWN";
             _healthAt = "";
             _healthReason = "";
@@ -817,7 +887,7 @@ public partial class MainWindow : Window
                         if (_settings.AutoDisconnectOnLimit)
                         {
                             _manualDisconnectLatch = true;
-                            await StopConnectionAsync(userInitiated: false);
+                            await StopConnectionAsync(userInitiated: false, preserveLastError: true);
                             _lastError = "DATA_LIMIT";
                             ValidationText.Text = Strings.RecoveryMessage(_settings.Language, "DATA_LIMIT");
                         }
@@ -902,6 +972,7 @@ public partial class MainWindow : Window
 
     private async Task TryAutoConnectAsync()
     {
+        if (_modalDialogOpen || _connectionOpInFlight || SsidBox.IsKeyboardFocusWithin) return;
         _autoDetectTick++;
         if (_autoDetectTick % 3 != 0 || _autoDetectBusy) return;
         _autoDetectBusy = true;
@@ -938,7 +1009,13 @@ public partial class MainWindow : Window
 
             if (!_manualDisconnectLatch && !_active && !_pending)
             {
-                await StartConnectionAsync();
+                bool started = await StartConnectionAsync(autoInitiated: true);
+                if (!started)
+                {
+                    // Latch after a failed auto-connect (e.g., UAC declined or phone sharing not started yet)
+                    // so we never bombard the user with UAC prompts every 3 seconds; resets once phone disconnects.
+                    _manualDisconnectLatch = true;
+                }
             }
         }
         catch { }
@@ -954,12 +1031,54 @@ public partial class MainWindow : Window
         if (!File.Exists(path)) return null;
         try
         {
-            return JsonSerializer.Deserialize<SessionStatus>(File.ReadAllText(path), SettingsStore.JsonOptions);
+            return JsonSerializer.Deserialize<SessionStatus>(ProcessNative.ReadAllTextShared(path), SettingsStore.JsonOptions);
         }
         catch
         {
             return null;
         }
+    }
+
+    private bool IsPortableWorkerAlive(SessionStatus status)
+    {
+        if (status.WorkerPid > 0 && ProcessNative.IsProcessAlive(status.WorkerPid, "AkisLink.Service")) return true;
+        try { if (_portableWorker != null && !_portableWorker.HasExited) return true; } catch { }
+        return false;
+    }
+
+    private void DeletePortableSessionFile()
+    {
+        try
+        {
+            string path = Path.Combine(_runtimeDir, "native-session.json");
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch { }
+    }
+
+    private void CleanupStalePortableSessionFile()
+    {
+        var st = ReadPortableStatus();
+        if (st == null) return;
+        bool alive = IsEngineRunning(st.EnginePid) || IsPortableWorkerAlive(st);
+        if (!alive)
+        {
+            DeletePortableSessionFile();
+        }
+    }
+
+    private void DisposePortableWorker()
+    {
+        try { _portableWorker?.Dispose(); } catch { }
+        _portableWorker = null;
+    }
+
+    private void CancelHealthCheck()
+    {
+        try { _healthCheckCts?.Cancel(); } catch { }
+        try { _healthCheckCts?.Dispose(); } catch { }
+        _healthCheckCts = null;
+        _healthChecking = false;
     }
 
     private static bool IsEngineRunning(int pid) =>
@@ -974,8 +1093,9 @@ public partial class MainWindow : Window
         bool isProxyMode = _settings.RoutingMode == "proxy";
 
         PresetCard.Visibility = simple ? Visibility.Collapsed : Visibility.Visible;
-        RoutingModePanel.Visibility = simple ? Visibility.Collapsed : Visibility.Visible;
-        ResetRoutingBtn.Visibility = simple ? Visibility.Collapsed : Visibility.Visible;
+        // Keep RoutingModePanel visible even in Simple Mode when System Proxy is active so users can switch back to TUN.
+        RoutingModePanel.Visibility = (!simple || isProxyMode) ? Visibility.Visible : Visibility.Collapsed;
+        ResetRoutingBtn.Visibility = (!simple || isProxyMode) ? Visibility.Visible : Visibility.Collapsed;
         AdvancedSection.Visibility = simple ? Visibility.Collapsed : Visibility.Visible;
         if (simple) AdvancedToggle.IsChecked = false;
 
@@ -1004,10 +1124,15 @@ public partial class MainWindow : Window
         UsbModeBtn.BorderBrush = isUsbAdb ? AccentBrush : lineBrush;
         SimpleModeBtn.BorderBrush = simple ? AccentBrush : lineBrush;
         AdvancedModeBtn.BorderBrush = !simple ? AccentBrush : lineBrush;
-        WifiModeBtn.IsEnabled = !(_active || _pending);
-        UsbRndisModeBtn.IsEnabled = !(_active || _pending);
-        UsbModeBtn.IsEnabled = !(_active || _pending);
-        LoadProfileBtn.IsEnabled = _profiles.Count > 0 && !(_active || _pending);
+        WifiModeBtn.IsEnabled = !(_active || _pending || _connectionOpInFlight);
+        UsbRndisModeBtn.IsEnabled = !(_active || _pending || _connectionOpInFlight);
+        UsbModeBtn.IsEnabled = !(_active || _pending || _connectionOpInFlight);
+        ActionBtn.IsEnabled = !_connectionOpInFlight;
+        LoadProfileBtn.IsEnabled = _profiles.Count > 0 && !(_active || _pending || _connectionOpInFlight);
+        ImportSettingsBtn.IsEnabled = !(_active || _pending || _connectionOpInFlight);
+        RunWizardBtn.IsEnabled = !(_active || _pending || _connectionOpInFlight);
+        RoutingModeCombo.IsEnabled = !(_active || _pending || _connectionOpInFlight);
+        ResetRoutingBtn.IsEnabled = !(_active || _pending || _connectionOpInFlight);
 
         if (_active)
         {
@@ -1052,7 +1177,11 @@ public partial class MainWindow : Window
                 ? T("Cancel connection", "Bağlantıyı iptal et")
                 : T("Connect", "Bağlan");
         ActionBtn.Content = actionLabel;
-        if (_trayPopup != null) _trayPopup.ActionButton.Content = actionLabel;
+        if (_trayPopup != null)
+        {
+            _trayPopup.ActionButton.Content = actionLabel;
+            _trayPopup.ActionButton.IsEnabled = !_connectionOpInFlight;
+        }
 
         SsidBox.IsEnabled = !(_active || _pending);
         JoinWifiBtn.IsEnabled = !(_active || _pending);
@@ -1080,8 +1209,8 @@ public partial class MainWindow : Window
         ServiceStatusText.Text = _serviceAvailable
             ? T("Background service is running — Connect/Disconnect works without UAC prompts.", "Arka plan hizmeti çalışıyor — Bağlan/Bağlantıyı kes yönetici istemi olmadan çalışır.")
             : T("Not installed (portable UAC mode). Install once to eliminate repeated Windows administrator prompts.", "Kurulu değil (taşınabilir yönetici modu). Tekrarlanan Windows yönetici istemlerini kaldırmak için bir kez kurun.");
-        InstallServiceBtn.IsEnabled = !_serviceAvailable;
-        UninstallServiceBtn.IsEnabled = _serviceAvailable;
+        InstallServiceBtn.IsEnabled = !_serviceAvailable && !_serviceOpInFlight;
+        UninstallServiceBtn.IsEnabled = _serviceAvailable && !_serviceOpInFlight;
 
         HealthText.Text = _healthCode switch
         {
@@ -1122,92 +1251,218 @@ public partial class MainWindow : Window
 
         string trayLabel = _active
             ? (string.IsNullOrEmpty(sessionTotal) ? T("Routing ready", "Yönlendirme hazır") : $"{T("Routing ready", "Yönlendirme hazır")} ({sessionTotal})")
-            : T("Disconnected", "Bağlantı kesildi");
+            : _pending
+                ? T("Connecting…", "Bağlanıyor…")
+                : T("Disconnected", "Bağlantı kesildi");
         string fullTray = $"AkisLink - {trayLabel}";
         _trayIcon.Text = fullTray.Length > 63 ? fullTray[..63] : fullTray;
     }
 
     private void SaveCurrentSettings()
     {
-        SettingsStore.Save(_settingsPath, _settings);
+        try
+        {
+            SettingsStore.Save(_settingsPath, _settings);
+        }
+        catch (Exception ex)
+        {
+            ValidationText.Text = T(
+                $"Could not save settings ({ex.GetType().Name}).",
+                $"Ayarlar kaydedilemedi ({ex.GetType().Name}).");
+        }
     }
 
-    private async Task StartConnectionAsync()
+    public void HandleSessionEnding()
     {
+        _exitRequested = true;
+        _closingInProgress = true;
+        _pollTimer.Stop();
+        CancelHealthCheck();
+        CancelProxyStart();
+        CancelUpdateDownload();
+        FlushSessionHistoryIfActive();
+        if (!_smokeTest)
+        {
+            try { WindowsProxyManager.RestoreIfNeeded(_runtimeDir); } catch { }
+            if ((_active || _pending) && !_proxyModeActive)
+            {
+                try { File.WriteAllText(Path.Combine(_runtimeDir, "native-stop-request"), "stop"); } catch { }
+            }
+        }
+    }
+
+    private void CancelProxyStart()
+    {
+        try { _proxyStartCts?.Cancel(); } catch { }
+        try { _proxyStartCts?.Dispose(); } catch { }
+        _proxyStartCts = null;
+    }
+
+    private void CancelUpdateDownload()
+    {
+        try { _updateDownloadCts?.Cancel(); } catch { }
+        try { _updateDownloadCts?.Dispose(); } catch { }
+        _updateDownloadCts = null;
+    }
+
+    private void FlushSessionHistoryIfActive()
+    {
+        if (_smokeTest || !_wasActiveForHistory) return;
+        _wasActiveForHistory = false;
+        DateTime ended = DateTime.UtcNow;
+        long durSec = Math.Max(0, (long)(ended - _trackedSessionStartUtc).TotalSeconds);
+        if (durSec >= 3 || _trackedSessionBytes > 0)
+        {
+            try
+            {
+                SessionHistoryStore.Record(_historyPath, new SessionHistoryEntry
+                {
+                    StartedUtc = _trackedSessionStartUtc,
+                    EndedUtc = ended,
+                    DurationSeconds = durSec,
+                    Mode = _trackedSessionMode,
+                    TotalBytes = _trackedSessionBytes
+                });
+                RefreshHistoryUi();
+            }
+            catch { }
+        }
+    }
+
+    private async Task<bool> StartConnectionAsync(bool autoInitiated = false)
+    {
+        if (_connectionOpInFlight || _closingInProgress) return false;
+
         if (_settings.ConnectionMode == "wifi")
         {
-            string ssid = SsidBox.Text.Trim();
+            string ssid = autoInitiated ? _settings.Ssid.Trim() : SsidBox.Text.Trim();
             if (!SettingsStore.IsValidSsid(ssid))
             {
                 _lastError = "SSID_INVALID";
                 ValidationText.Text = Strings.RecoveryMessage(_settings.Language, "SSID_INVALID");
                 UpdateUiState();
-                return;
+                return false;
             }
             _settings.Ssid = ssid;
         }
+        if (_settings.RoutingMode != "proxy"
+            && string.Equals(_settings.SplitTunnelMode, "include", StringComparison.OrdinalIgnoreCase)
+            && SettingsStore.ParseAndValidateBypassApps(_settings.BypassApps).Length == 0)
+        {
+            _lastError = "";
+            ValidationText.Text = T(
+                "Include-only split tunnel requires at least one app in Settings -> Bypassed apps.",
+                "Yalnızca seçili uygulamalar modu için Ayarlar -> Tünel dışı uygulamalar alanına en az bir uygulama ekleyin.");
+            UpdateUiState();
+            return false;
+        }
+
+        if (!autoInitiated) _manualDisconnectLatch = false;
         SaveCurrentSettings();
         _lastError = "";
         ValidationText.Text = "";
 
-        if (_settings.RoutingMode == "proxy")
-        {
-            await StartProxyModeAsync();
-            return;
-        }
-
-        if (_serviceAvailable)
-        {
-            var reply = await PipeClient.SendAsync(new PipeCommand { Action = "start", Settings = _settings }, timeoutMs: 2000);
-            if (reply is { Ok: true })
-            {
-                _pending = true;
-                UpdateUiState();
-                return;
-            }
-        }
-
-        // Portable UAC fallback: spawn AkisLink.Service.exe --worker <settingsPath> elevated
-        string serviceExe = Path.Combine(AppContext.BaseDirectory, "AkisLink.Service.exe");
-        if (!File.Exists(serviceExe))
-        {
-            _lastError = "START_DENIED";
-            ValidationText.Text = T("AkisLink.Service.exe was not found next to AkisLink.exe.", "AkisLink.exe yanında AkisLink.Service.exe bulunamadı.");
-            UpdateUiState();
-            return;
-        }
+        _connectionOpInFlight = true;
+        UpdateUiState();
         try
         {
-            string stopFile = Path.Combine(_runtimeDir, "native-stop-request");
-            if (File.Exists(stopFile)) File.Delete(stopFile);
-            string staleStatus = Path.Combine(_runtimeDir, "native-session.json");
-            if (File.Exists(staleStatus)) File.Delete(staleStatus);
-            var psi = new ProcessStartInfo(serviceExe, $"--worker \"{_settingsPath}\"")
+            if (_settings.RoutingMode == "proxy")
             {
-                UseShellExecute = true,
-                Verb = "runas",
-                WindowStyle = ProcessWindowStyle.Hidden
-            };
-            _portableWorker = Process.Start(psi);
-            _pending = true;
+                return await StartProxyModeAsync();
+            }
+
+            var startSettings = _settings.Clone();
+            if (startSettings.ConnectionMode == "usb" && string.IsNullOrWhiteSpace(startSettings.AdbPath))
+            {
+                // Resolve adb.exe in the signed-in user session before handing off to LocalSystem service.
+                string? resolvedAdb = AdbHelper.ResolveExecutable("", AppContext.BaseDirectory);
+                if (!string.IsNullOrEmpty(resolvedAdb))
+                {
+                    startSettings.AdbPath = resolvedAdb;
+                }
+            }
+
+            if (_serviceAvailable)
+            {
+                var reply = await PipeClient.SendAsync(new PipeCommand { Action = "start", Settings = startSettings }, timeoutMs: 2500);
+                if (reply is { Ok: true })
+                {
+                    _pending = true;
+                    return true;
+                }
+                if (reply is { Ok: false })
+                {
+                    // Service answered and rejected the start request — do NOT silently fall through to UAC worker.
+                    _lastError = !string.IsNullOrWhiteSpace(reply.Status?.Code) ? reply.Status.Code : "START_DENIED";
+                    ValidationText.Text = !string.IsNullOrWhiteSpace(reply.Error)
+                        ? reply.Error
+                        : Strings.RecoveryMessage(_settings.Language, _lastError);
+                    return false;
+                }
+                _serviceAvailable = false;
+            }
+
+            // Portable UAC fallback: spawn AkisLink.Service.exe --worker <settingsPath> elevated
+            string serviceExe = Path.Combine(AppContext.BaseDirectory, "AkisLink.Service.exe");
+            if (!File.Exists(serviceExe))
+            {
+                _lastError = "START_DENIED";
+                ValidationText.Text = T("AkisLink.Service.exe was not found next to AkisLink.exe.", "AkisLink.exe yanında AkisLink.Service.exe bulunamadı.");
+                return false;
+            }
+            try
+            {
+                DisposePortableWorker();
+                string stopFile = Path.Combine(_runtimeDir, "native-stop-request");
+                if (File.Exists(stopFile)) File.Delete(stopFile);
+                DeletePortableSessionFile();
+                var psi = new ProcessStartInfo(serviceExe, $"--worker \"{_settingsPath}\"")
+                {
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                _portableWorker = Process.Start(psi);
+                if (_portableWorker == null)
+                {
+                    _lastError = "START_DENIED";
+                    ValidationText.Text = Strings.RecoveryMessage(_settings.Language, "START_DENIED");
+                    return false;
+                }
+                _pending = true;
+                return true;
+            }
+            catch
+            {
+                _lastError = "START_DENIED";
+                ValidationText.Text = Strings.RecoveryMessage(_settings.Language, "START_DENIED");
+                return false;
+            }
         }
-        catch
+        finally
         {
-            _lastError = "START_DENIED";
-            ValidationText.Text = Strings.RecoveryMessage(_settings.Language, "START_DENIED");
+            _connectionOpInFlight = false;
+            UpdateUiState();
         }
-        UpdateUiState();
     }
 
-    private async Task StartProxyModeAsync()
+    private async Task<bool> StartProxyModeAsync()
     {
-        bool isUsbAdb = _settings.ConnectionMode == "usb";
-        bool isUsbRndis = _settings.ConnectionMode == "usb_rndis";
+        CancelProxyStart();
+        var startCts = new CancellationTokenSource();
+        _proxyStartCts = startCts;
+        var ct = startCts.Token;
+
+        string mode = _settings.ConnectionMode;
+        string ssid = _settings.Ssid;
+        bool isUsbAdb = mode == "usb";
+        bool isUsbRndis = mode == "usb_rndis";
         _pending = true;
         UpdateUiState();
         try
         {
-            string targetHost;
+            string targetHost = "";
+            bool reachable = false;
             if (isUsbAdb)
             {
                 string? adb = AdbHelper.ResolveExecutable(_settings.AdbPath, AppContext.BaseDirectory);
@@ -1215,95 +1470,132 @@ public partial class MainWindow : Window
                 {
                     _lastError = "ADB_MISSING";
                     _pending = false;
-                    UpdateUiState();
-                    return;
+                    return false;
                 }
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                if (!await AdbHelper.IsDeviceReadyAsync(adb, cts.Token))
+                using var adbCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                adbCts.CancelAfter(TimeSpan.FromSeconds(5));
+                if (!await AdbHelper.IsDeviceReadyAsync(adb, adbCts.Token))
                 {
                     _lastError = "USB_NO_DEVICE";
                     _pending = false;
-                    UpdateUiState();
-                    return;
+                    return false;
                 }
-                var (exit, _) = await AdbHelper.RunAsync(adb, "forward tcp:8080 tcp:8080", cts.Token);
+                var (exit, _) = await AdbHelper.RunAsync(adb, "forward tcp:8080 tcp:8080", adbCts.Token);
                 if (exit != 0)
                 {
                     _lastError = "USB_NO_DEVICE";
                     _pending = false;
-                    UpdateUiState();
-                    return;
+                    return false;
                 }
                 _proxyModeAdbPath = adb;
                 targetHost = "127.0.0.1";
+                reachable = await WindowsProxyManager.ProbeHttpProxyAsync(targetHost, 8080, ct);
             }
             else if (isUsbRndis)
             {
-                var rndis = UsbNetworkNative.FindActiveUsbRndisAdapter();
-                if (rndis == null)
+                var candidates = UsbNetworkNative.FindCandidateUsbRndisAdapters();
+                if (candidates.Count == 0)
                 {
                     _lastError = "USB_RNDIS_MISSING";
                     _pending = false;
-                    UpdateUiState();
-                    return;
+                    return false;
                 }
-                _proxyModeRndisAdapter = rndis.AdapterName;
-                targetHost = rndis.PhoneGatewayIpv4;
+                foreach (var cand in candidates)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (await WindowsProxyManager.ProbeHttpProxyAsync(cand.PhoneGatewayIpv4, 8080, ct))
+                    {
+                        _proxyModeRndisAdapter = cand.AdapterName;
+                        targetHost = cand.PhoneGatewayIpv4;
+                        reachable = true;
+                        break;
+                    }
+                }
             }
             else
             {
                 var matched = WlanNative.GetWifiInterfaces().FirstOrDefault(w =>
-                    w.IsConnected && string.Equals(w.Ssid, _settings.Ssid, StringComparison.Ordinal));
+                    w.IsConnected && string.Equals(w.Ssid, ssid, StringComparison.Ordinal));
                 if (matched == null)
                 {
                     _lastError = "WIFI_TIMEOUT";
                     _pending = false;
-                    UpdateUiState();
-                    return;
+                    return false;
                 }
                 _proxyModeAdapterGuid = matched.InterfaceGuid;
                 targetHost = _settings.PhoneAddress.Trim();
+                reachable = await WindowsProxyManager.ProbeHttpProxyAsync(targetHost, 8080, ct);
             }
 
-            bool reachable = await WindowsProxyManager.ProbeHttpProxyAsync(targetHost, 8080);
+            ct.ThrowIfCancellationRequested();
             if (!reachable)
             {
-                if (isUsbAdb && _proxyModeAdbPath != null)
-                {
-                    try { await AdbHelper.RunAsync(_proxyModeAdbPath, "forward --remove tcp:8080", CancellationToken.None); } catch { }
-                    _proxyModeAdbPath = null;
-                }
+                await CleanupProxyAdbForwardAsync();
                 _proxyModeRndisAdapter = null;
                 _lastError = "HTTP_PROXY_UNREACHABLE";
                 _pending = false;
-                UpdateUiState();
-                return;
+                return false;
             }
 
             WindowsProxyManager.Enable(_runtimeDir, targetHost, 8080, _settings.BypassLan);
             _proxyModeHost = targetHost;
+            _proxySessionConnectionMode = mode;
+            _proxySessionSsid = ssid;
             _proxyModeActive = true;
             _proxyDisconnectStreak = 0;
             _startedUtc = DateTime.UtcNow;
             _active = true;
             _pending = false;
-            UpdateUiState();
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            await CleanupProxyAdbForwardAsync();
+            WindowsProxyManager.RestoreIfNeeded(_runtimeDir);
+            _proxyModeActive = false;
+            _proxyModeRndisAdapter = null;
+            _active = false;
+            _pending = false;
+            return false;
         }
         catch
         {
+            await CleanupProxyAdbForwardAsync();
             WindowsProxyManager.RestoreIfNeeded(_runtimeDir);
             _proxyModeActive = false;
+            _proxyModeRndisAdapter = null;
             _active = false;
             _pending = false;
             _lastError = "HTTP_PROXY_UNREACHABLE";
-            UpdateUiState();
+            return false;
         }
+        finally
+        {
+            if (ReferenceEquals(_proxyStartCts, startCts))
+            {
+                _proxyStartCts = null;
+            }
+            startCts.Dispose();
+        }
+    }
+
+    private async Task CleanupProxyAdbForwardAsync()
+    {
+        if (string.IsNullOrEmpty(_proxyModeAdbPath)) return;
+        string adb = _proxyModeAdbPath;
+        _proxyModeAdbPath = null;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await AdbHelper.RunAsync(adb, "forward --remove tcp:8080", cts.Token);
+        }
+        catch { }
     }
 
     private async Task MonitorProxyModeLinkAsync()
     {
         if (!_proxyModeActive) return;
-        if (_settings.ConnectionMode == "usb")
+        if (_proxySessionConnectionMode == "usb")
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
             bool ready = _proxyModeAdbPath != null && await AdbHelper.IsDeviceReadyAsync(_proxyModeAdbPath, cts.Token);
@@ -1314,9 +1606,10 @@ public partial class MainWindow : Window
             }
             else _proxyDisconnectStreak = 0;
         }
-        else if (_settings.ConnectionMode == "usb_rndis")
+        else if (_proxySessionConnectionMode == "usb_rndis")
         {
-            bool up = !string.IsNullOrEmpty(_proxyModeRndisAdapter) && UsbNetworkNative.IsAdapterStillUp(_proxyModeRndisAdapter);
+            bool up = !string.IsNullOrEmpty(_proxyModeRndisAdapter)
+                      && UsbNetworkNative.IsAdapterStillUp(_proxyModeRndisAdapter, _proxyModeHost);
             if (!up)
             {
                 _proxyDisconnectStreak++;
@@ -1330,7 +1623,7 @@ public partial class MainWindow : Window
             var match = _proxyModeAdapterGuid != Guid.Empty
                 ? ifaces.FirstOrDefault(w => w.InterfaceGuid == _proxyModeAdapterGuid)
                 : ifaces.FirstOrDefault(w => w.IsConnected);
-            if (match is { IsConnected: true } && !string.Equals(match.Ssid, _settings.Ssid, StringComparison.Ordinal))
+            if (match is { IsConnected: true } && !string.Equals(match.Ssid, _proxySessionSsid, StringComparison.Ordinal))
             {
                 await StopProxyModeAsync();
                 return;
@@ -1349,67 +1642,89 @@ public partial class MainWindow : Window
         _proxyModeActive = false;
         _active = false;
         _proxyModeRndisAdapter = null;
+        _proxyModeAdapterGuid = Guid.Empty;
+        TelemetryText.Visibility = Visibility.Collapsed;
+        SparklineBorder.Visibility = Visibility.Collapsed;
+        FlushSessionHistoryIfActive();
         WindowsProxyManager.RestoreIfNeeded(_runtimeDir);
-        if (!string.IsNullOrEmpty(_proxyModeAdbPath))
-        {
-            try
-            {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                await AdbHelper.RunAsync(_proxyModeAdbPath, "forward --remove tcp:8080", cts.Token);
-            }
-            catch { }
-            _proxyModeAdbPath = null;
-        }
+        await CleanupProxyAdbForwardAsync();
     }
 
-    private async Task StopConnectionAsync(bool userInitiated = true)
+    private async Task StopConnectionAsync(bool userInitiated = true, bool preserveLastError = false)
     {
         if (userInitiated) _manualDisconnectLatch = true;
+        CancelProxyStart();
+        CancelHealthCheck();
+        if (_connectionOpInFlight) return;
+
+        _connectionOpInFlight = true;
         _pending = false;
         _healthCode = "UNKNOWN";
         _healthLatencyMs = -1;
-        _lastError = "";
-        if (_proxyModeActive)
+        if (!preserveLastError) _lastError = "";
+        UpdateUiState();
+        try
         {
-            await StopProxyModeAsync();
-            UpdateUiState();
-            return;
-        }
-        if (_serviceAvailable)
-        {
-            await PipeClient.SendAsync(new PipeCommand { Action = "stop" }, timeoutMs: 8000);
-        }
-        else
-        {
-            // Also try the service pipe in case AkisLinkService was briefly unavailable on the last poll.
-            try { await PipeClient.SendAsync(new PipeCommand { Action = "stop" }, timeoutMs: 1500); } catch { }
-            try
+            if (_proxyModeActive)
             {
-                File.WriteAllText(Path.Combine(_runtimeDir, "native-stop-request"), "stop");
+                await StopProxyModeAsync();
+                return;
             }
-            catch { }
-            if (_portableWorker != null && !_portableWorker.HasExited)
+            if (_serviceAvailable)
             {
+                await PipeClient.SendAsync(new PipeCommand { Action = "stop" }, timeoutMs: 8000);
+            }
+            else
+            {
+                // Also try the service pipe in case AkisLinkService was briefly unavailable on the last poll.
+                try { await PipeClient.SendAsync(new PipeCommand { Action = "stop" }, timeoutMs: 1500); } catch { }
                 try
                 {
-                    using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                    await _portableWorker.WaitForExitAsync(waitCts.Token);
+                    File.WriteAllText(Path.Combine(_runtimeDir, "native-stop-request"), "stop");
                 }
                 catch { }
+                if (_portableWorker != null && !_portableWorker.HasExited)
+                {
+                    try
+                    {
+                        using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                        await _portableWorker.WaitForExitAsync(waitCts.Token);
+                    }
+                    catch { }
+                }
+                DisposePortableWorker();
+                CleanupStalePortableSessionFile();
+            }
+            _active = false;
+            TelemetryText.Visibility = Visibility.Collapsed;
+            SparklineBorder.Visibility = Visibility.Collapsed;
+            FlushSessionHistoryIfActive();
+        }
+        finally
+        {
+            _connectionOpInFlight = false;
+            if (!_pollInFlight && !_closingInProgress)
+            {
+                await PollTickAsync();
+            }
+            else
+            {
+                UpdateUiState();
             }
         }
-        await PollTickAsync();
-        UpdateUiState();
     }
 
-    private void RunServiceInstaller(string flag)
+    private async Task RunServiceInstallerAsync(string flag)
     {
+        if (_serviceOpInFlight) return;
         string serviceExe = Path.Combine(AppContext.BaseDirectory, "AkisLink.Service.exe");
         if (!File.Exists(serviceExe))
         {
             ValidationText.Text = T("AkisLink.Service.exe not found.", "AkisLink.Service.exe bulunamadı.");
             return;
         }
+        _serviceOpInFlight = true;
+        UpdateUiState();
         try
         {
             var psi = new ProcessStartInfo(serviceExe, flag)
@@ -1419,15 +1734,51 @@ public partial class MainWindow : Window
                 WindowStyle = ProcessWindowStyle.Hidden
             };
             using var proc = Process.Start(psi);
-            proc?.WaitForExit(10000);
-            ValidationText.Text = proc is { ExitCode: 0 }
-                ? T("Service updated successfully.", "Hizmet başarıyla güncellendi.")
-                : T("Service command did not complete. Check administrator permission.", "Hizmet komutu tamamlanamadı. Yönetici iznini kontrol edin.");
+            if (proc == null)
+            {
+                ValidationText.Text = T("Service command could not start.", "Hizmet komutu başlatılamadı.");
+                return;
+            }
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            try
+            {
+                await proc.WaitForExitAsync(cts.Token);
+                ValidationText.Text = proc.ExitCode == 0
+                    ? T("Service updated successfully.", "Hizmet başarıyla güncellendi.")
+                    : T("Service command did not complete. Check administrator permission.", "Hizmet komutu tamamlanamadı. Yönetici iznini kontrol edin.");
+            }
+            catch (OperationCanceledException)
+            {
+                ValidationText.Text = T("Service command is taking longer than expected. Check Windows Services.", "Hizmet komutu beklenenden uzun sürüyor. Windows Hizmetleri'ni kontrol edin.");
+            }
         }
-        catch
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
             ValidationText.Text = T("Administrator permission was declined.", "Yönetici izni reddedildi.");
         }
+        catch (Exception ex)
+        {
+            ValidationText.Text = T($"Service command failed ({ex.Message}).", $"Hizmet komutu başarısız ({ex.Message}).");
+        }
+        finally
+        {
+            _serviceOpInFlight = false;
+            await PollTickAsync();
+            UpdateUiState();
+        }
+    }
+
+    private void SyncTrayPopupText()
+    {
+        if (_trayPopup == null) return;
+        _trayPopup.OpenButton.Content = T("Open AkisLink", "AkisLink'i aç");
+        _trayPopup.QuitButton.Content = T("Quit and stop routing", "Çık ve yönlendirmeyi durdur");
+        _trayPopup.ActionButton.Content = _active
+            ? T("Disconnect", "Bağlantıyı kes")
+            : _pending
+                ? T("Cancel connection", "Bağlantıyı iptal et")
+                : T("Connect", "Bağlan");
+        _trayPopup.ActionButton.IsEnabled = !_connectionOpInFlight;
     }
 
     private void RestoreWindow()
@@ -1440,6 +1791,7 @@ public partial class MainWindow : Window
 
     private void ShowTrayPopup()
     {
+        if (_modalDialogOpen || _closingInProgress) return;
         if (_trayPopup == null)
         {
             _trayPopup = new TrayPopupWindow(
@@ -1453,12 +1805,13 @@ public partial class MainWindow : Window
                 },
                 onQuit: async () =>
                 {
+                    _trayPopup?.Hide();
                     if (_active || _pending) await StopConnectionAsync();
                     _exitRequested = true;
                     Close();
                 });
-            RefreshLanguageAndTheme();
         }
+        SyncTrayPopupText();
         _trayPopup.Show();
         _trayPopup.UpdateLayout();
         var src = PresentationSource.FromVisual(_trayPopup);
@@ -1478,7 +1831,10 @@ public partial class MainWindow : Window
     // --- Event Handlers ---
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is TextBlock or Border or System.Windows.Controls.Image) DragMove();
+        if (e.LeftButton == MouseButtonState.Pressed && e.OriginalSource is TextBlock or Border or System.Windows.Controls.Image)
+        {
+            try { DragMove(); } catch (InvalidOperationException) { }
+        }
     }
     private void MinimizeButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
@@ -1528,35 +1884,59 @@ public partial class MainWindow : Window
         SettingsStore.ResetNetworkDefaults(_settings);
         SaveCurrentSettings();
         PopulateControlsFromSettings();
-        RefreshDnsChoices();
-        RefreshTunAndSplitChoices();
+        RefreshDnsChoices(preserveDraft: false);
+        RefreshTunAndSplitChoices(preserveDraft: false);
         UpdateUiState();
         ValidationText.Text = T("Advanced network settings restored to defaults (Data Saver OFF).", "Gelişmiş ağ ayarları varsayılana döndürüldü (Veri Tasarrufu KAPALI).");
     }
 
     private async void FactoryResetBtn_Click(object sender, RoutedEventArgs e)
     {
-        var confirm = System.Windows.MessageBox.Show(
-            this,
-            T("This will reset ALL AkisLink settings to factory defaults, delete saved profiles and local session history, and disconnect any active session.\n\nAre you sure?",
-              "Bu işlem TÜM AkisLink ayarlarını fabrika varsayılanlarına döndürecek, kayıtlı profilleri ve oturum geçmişini silecek ve etkin bağlantıyı kesecektir.\n\nEmin misiniz?"),
-            T("Confirm full reset", "Tam sıfırlamayı onayla"),
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning);
+        if (!FactoryResetBtn.IsEnabled) return;
+        MessageBoxResult confirm;
+        _modalDialogOpen = true;
+        try
+        {
+            confirm = System.Windows.MessageBox.Show(
+                this,
+                T("This will reset ALL AkisLink settings to factory defaults, delete saved profiles and local session history, and disconnect any active session.\n\nAre you sure?",
+                  "Bu işlem TÜM AkisLink ayarlarını fabrika varsayılanlarına döndürecek, kayıtlı profilleri ve oturum geçmişini silecek ve etkin bağlantıyı kesecektir.\n\nEmin misiniz?"),
+                T("Confirm full reset", "Tam sıfırlamayı onayla"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _modalDialogOpen = false;
+        }
         if (confirm != MessageBoxResult.Yes) return;
 
-        if (_active || _pending) await StopConnectionAsync();
-        if (!_smokeTest) StartupManager.SetEnabled(false, "");
-        ProfileStore.ClearAll(_profilesPath);
-        SessionHistoryStore.Clear(_historyPath);
-        string keepLang = _settings.Language;
-        _settings = SettingsStore.CreateDefaults();
-        _settings.Language = keepLang;
-        _settings.SetupCompleted = true;
-        SaveCurrentSettings();
-        PopulateControlsFromSettings();
-        RefreshLanguageAndTheme();
-        ValidationText.Text = T("All settings, profiles, and history have been reset to defaults.", "Tüm ayarlar, profiller ve geçmiş varsayılana sıfırlandı.");
+        FactoryResetBtn.IsEnabled = false;
+        try
+        {
+            if (_active || _pending) await StopConnectionAsync();
+            if (!_smokeTest) StartupManager.SetEnabled(false, "");
+            ProfileStore.ClearAll(_profilesPath);
+            SessionHistoryStore.Clear(_historyPath);
+            string keepLang = _settings.Language;
+            _settings = SettingsStore.CreateDefaults();
+            _settings.Language = keepLang;
+            _settings.SetupCompleted = false;
+            SaveCurrentSettings();
+            PopulateControlsFromSettings();
+            RefreshDnsChoices(preserveDraft: false);
+            RefreshTunAndSplitChoices(preserveDraft: false);
+            RefreshLanguageAndTheme();
+            ValidationText.Text = T("All settings, profiles, and history have been reset to defaults.", "Tüm ayarlar, profiller ve geçmiş varsayılana sıfırlandı.");
+        }
+        catch (Exception ex)
+        {
+            ValidationText.Text = T($"Reset failed ({ex.Message}).", $"Sıfırlama başarısız ({ex.Message}).");
+        }
+        finally
+        {
+            FactoryResetBtn.IsEnabled = true;
+        }
     }
 
     private void SaveProfileBtn_Click(object sender, RoutedEventArgs e)
@@ -1594,7 +1974,11 @@ public partial class MainWindow : Window
         row.Children.Add(cancel); row.Children.Add(ok);
         panel.Children.Add(row);
         dlg.Content = panel;
-        if (dlg.ShowDialog() != true) return;
+        bool? dialogResult;
+        _modalDialogOpen = true;
+        try { dialogResult = dlg.ShowDialog(); }
+        finally { _modalDialogOpen = false; }
+        if (dialogResult != true) return;
 
         string clean = ProfileStore.SanitizeName(nameBox.Text);
         if (string.IsNullOrEmpty(clean))
@@ -1602,23 +1986,39 @@ public partial class MainWindow : Window
             ValidationText.Text = T("Enter a valid profile name.", "Geçerli bir profil adı girin.");
             return;
         }
+        if (SettingsStore.IsValidSsid(SsidBox.Text))
+        {
+            _settings.Ssid = SsidBox.Text.Trim();
+        }
         _settings.ActiveProfileName = clean;
         SaveCurrentSettings();
-        ProfileStore.SaveProfile(_profilesPath, clean, _settings);
-        RefreshProfilesUi();
-        ValidationText.Text = T($"Saved profile: {clean}", $"Profil kaydedildi: {clean}");
+        try
+        {
+            ProfileStore.SaveProfile(_profilesPath, clean, _settings);
+            RefreshProfilesUi();
+            ValidationText.Text = T($"Saved profile: {clean}", $"Profil kaydedildi: {clean}");
+        }
+        catch (Exception ex)
+        {
+            ValidationText.Text = T($"Could not save profile ({ex.Message}).", $"Profil kaydedilemedi ({ex.Message}).");
+        }
     }
 
     private void LoadProfileBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_active || _pending || _connectionOpInFlight) return;
         if (_profiles.Count == 0 || ProfileCombo.SelectedIndex < 0 || ProfileCombo.SelectedIndex >= _profiles.Count) return;
         var chosen = _profiles[ProfileCombo.SelectedIndex];
         bool keepSetup = _settings.SetupCompleted;
+        bool keepStartWithWindows = _settings.StartWithWindows;
         _settings = chosen.Settings.Clone();
         _settings.ActiveProfileName = chosen.Name;
         _settings.SetupCompleted = keepSetup;
+        _settings.StartWithWindows = keepStartWithWindows;
         SaveCurrentSettings();
         PopulateControlsFromSettings();
+        RefreshDnsChoices(preserveDraft: false);
+        RefreshTunAndSplitChoices(preserveDraft: false);
         RefreshLanguageAndTheme();
         ValidationText.Text = T($"Loaded profile: {chosen.Name}", $"Profil yüklendi: {chosen.Name}");
     }
@@ -1627,9 +2027,16 @@ public partial class MainWindow : Window
     {
         if (_profiles.Count == 0 || ProfileCombo.SelectedIndex < 0 || ProfileCombo.SelectedIndex >= _profiles.Count) return;
         string name = _profiles[ProfileCombo.SelectedIndex].Name;
-        ProfileStore.DeleteProfile(_profilesPath, name);
-        RefreshProfilesUi();
-        ValidationText.Text = T($"Deleted profile: {name}", $"Profil silindi: {name}");
+        try
+        {
+            ProfileStore.DeleteProfile(_profilesPath, name);
+            RefreshProfilesUi();
+            ValidationText.Text = T($"Deleted profile: {name}", $"Profil silindi: {name}");
+        }
+        catch (Exception ex)
+        {
+            ValidationText.Text = T($"Could not delete profile ({ex.Message}).", $"Profil silinemedi ({ex.Message}).");
+        }
     }
 
     private void ExportSettingsBtn_Click(object sender, RoutedEventArgs e)
@@ -1640,7 +2047,11 @@ public partial class MainWindow : Window
             Filter = "AkisLink JSON (*.json)|*.json",
             FileName = $"akislink-settings-{DateTime.Now:yyyyMMdd}.json"
         };
-        if (dlg.ShowDialog(this) != true) return;
+        bool? picked;
+        _modalDialogOpen = true;
+        try { picked = dlg.ShowDialog(this); }
+        finally { _modalDialogOpen = false; }
+        if (picked != true) return;
         try
         {
             ProfileStore.ExportToFile(dlg.FileName, _settings, _profiles);
@@ -1654,16 +2065,23 @@ public partial class MainWindow : Window
 
     private void ImportSettingsBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_active || _pending || _connectionOpInFlight) return;
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
             Title = T("Import AkisLink settings", "AkisLink ayarlarını içe aktar"),
             Filter = "AkisLink JSON (*.json)|*.json"
         };
-        if (dlg.ShowDialog(this) != true) return;
+        bool? picked;
+        _modalDialogOpen = true;
+        try { picked = dlg.ShowDialog(this); }
+        finally { _modalDialogOpen = false; }
+        if (picked != true) return;
         try
         {
             var bundle = ProfileStore.ImportFromFile(dlg.FileName);
+            bool keepStartWithWindows = _settings.StartWithWindows;
             _settings = bundle.Settings.Clone();
+            _settings.StartWithWindows = keepStartWithWindows;
             _settings.SetupCompleted = true;
             SaveCurrentSettings();
             foreach (var p in bundle.Profiles)
@@ -1671,6 +2089,8 @@ public partial class MainWindow : Window
                 ProfileStore.SaveProfile(_profilesPath, p.Name, p.Settings);
             }
             PopulateControlsFromSettings();
+            RefreshDnsChoices(preserveDraft: false);
+            RefreshTunAndSplitChoices(preserveDraft: false);
             RefreshLanguageAndTheme();
             ValidationText.Text = T($"Imported settings and {bundle.Profiles.Count} profile(s).", $"Ayarlar ve {bundle.Profiles.Count} profil içe aktarıldı.");
         }
@@ -1707,16 +2127,21 @@ public partial class MainWindow : Window
     {
         if (_suppressImmediateSave) return;
         bool want = StartWithWindowsCheck.IsChecked == true;
-        _settings.StartWithWindows = want;
         if (!_smokeTest)
         {
             string exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "AkisLink.exe");
             bool ok = StartupManager.SetEnabled(want, exePath);
             if (!ok)
             {
+                _suppressImmediateSave = true;
+                try { StartWithWindowsCheck.IsChecked = !want; }
+                finally { _suppressImmediateSave = false; }
+                _settings.StartWithWindows = !want;
                 ValidationText.Text = T("Could not update Windows startup entry.", "Windows başlangıç kaydı güncellenemedi.");
+                return;
             }
         }
+        _settings.StartWithWindows = want;
         SaveCurrentSettings();
     }
     private void AutoConnectCheck_Changed(object sender, RoutedEventArgs e)
@@ -1791,21 +2216,50 @@ public partial class MainWindow : Window
         if (string.IsNullOrEmpty(_latestInstallerUrl)) return;
         InstallUpdateBtn.IsEnabled = false;
         CheckUpdatesBtn.IsEnabled = false;
+        CancelUpdateDownload();
+        var dlCts = new CancellationTokenSource();
+        _updateDownloadCts = dlCts;
+        bool downloading = true;
         try
         {
             var progress = new Progress<int>(pct =>
-                UpdateStatusText.Text = T($"Downloading v{_latestVersionFound} installer… {pct}%", $"v{_latestVersionFound} kurulum dosyası indiriliyor… %{pct}"));
+            {
+                if (downloading)
+                {
+                    UpdateStatusText.Text = T($"Downloading v{_latestVersionFound} installer… {pct}%", $"v{_latestVersionFound} kurulum dosyası indiriliyor… %{pct}");
+                }
+            });
             UpdateStatusText.Text = T($"Downloading v{_latestVersionFound} installer…", $"v{_latestVersionFound} kurulum dosyası indiriliyor…");
-            string setupExe = await UpdateChecker.DownloadInstallerAsync(_latestInstallerUrl, _latestVersionFound, progress);
-            UpdateStatusText.Text = T("Launching installer… AkisLink will update automatically.", "Kurulum başlatılıyor… AkisLink otomatik güncellenecek.");
+            string setupExe = await UpdateChecker.DownloadInstallerAsync(_latestInstallerUrl, _latestVersionFound, progress, dlCts.Token);
+            downloading = false;
+            UpdateStatusText.Text = T("Stopping routing and launching installer…", "Yönlendirme durduruluyor ve kurulum başlatılıyor…");
+            if (_active || _pending)
+            {
+                await StopConnectionAsync();
+            }
+            WindowsProxyManager.RestoreIfNeeded(_runtimeDir);
             Process.Start(new ProcessStartInfo(setupExe) { UseShellExecute = true });
+            _exitRequested = true;
+            _shutdownCleanupDone = true;
+            Close();
+        }
+        catch (OperationCanceledException)
+        {
+            downloading = false;
+            UpdateStatusText.Text = T("Update download canceled.", "Güncelleme indirmesi iptal edildi.");
         }
         catch (Exception ex)
         {
+            downloading = false;
             UpdateStatusText.Text = T($"Download failed ({ex.GetType().Name}). Use Open release page instead.", $"İndirme başarısız ({ex.GetType().Name}). Sürüm sayfasını aç'ı kullanabilirsiniz.");
         }
         finally
         {
+            if (ReferenceEquals(_updateDownloadCts, dlCts))
+            {
+                _updateDownloadCts = null;
+            }
+            dlCts.Dispose();
             InstallUpdateBtn.IsEnabled = true;
             CheckUpdatesBtn.IsEnabled = true;
         }
@@ -1814,18 +2268,23 @@ public partial class MainWindow : Window
     {
         if (Uri.TryCreate(_latestReleaseUrl, UriKind.Absolute, out var uri) && uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
         {
-            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
+            catch { ValidationText.Text = T("Could not open your web browser.", "Web tarayıcısı açılamadı."); }
         }
     }
-    private void InstallServiceBtn_Click(object sender, RoutedEventArgs e) { RunServiceInstaller("--install-service"); _ = PollTickAsync(); }
-    private void UninstallServiceBtn_Click(object sender, RoutedEventArgs e) { RunServiceInstaller("--uninstall-service"); _ = PollTickAsync(); }
+    private async void InstallServiceBtn_Click(object sender, RoutedEventArgs e) => await RunServiceInstallerAsync("--install-service");
+    private async void UninstallServiceBtn_Click(object sender, RoutedEventArgs e) => await RunServiceInstallerAsync("--uninstall-service");
     private void AdvancedToggle_Changed(object sender, RoutedEventArgs e)
     {
         AdvancedPanel.Visibility = AdvancedToggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (AdvancedToggle.IsChecked == true) RefreshAdapterChoices();
     }
     private void DnsCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateCustomDohVisibility();
-    private void OpenWifiBtn_Click(object sender, RoutedEventArgs e) => Process.Start(new ProcessStartInfo("explorer.exe", "ms-availablenetworks:") { UseShellExecute = true });
+    private void OpenWifiBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo("explorer.exe", "ms-availablenetworks:") { UseShellExecute = true }); }
+        catch { ValidationText.Text = T("Could not open Windows Wi-Fi panel.", "Windows Wi-Fi paneli açılamadı."); }
+    }
 
     private void JoinWifiBtn_Click(object sender, RoutedEventArgs e)
     {
@@ -1880,7 +2339,11 @@ public partial class MainWindow : Window
         btnRow.Children.Add(join);
         panel.Children.Add(btnRow);
         dlg.Content = panel;
-        if (dlg.ShowDialog() != true) return;
+        bool? joined;
+        _modalDialogOpen = true;
+        try { joined = dlg.ShowDialog(); }
+        finally { _modalDialogOpen = false; }
+        if (joined != true) return;
         string pass = pwdBox.Password;
         if (pass.Length < 8 || pass.Length > 63)
         {
@@ -1896,7 +2359,11 @@ public partial class MainWindow : Window
     private void PickAppsBtn_Click(object sender, RoutedEventArgs e)
     {
         var picker = new AppPickerWindow(Resources, _settings.Language, BypassAppsBox.Text) { Owner = this };
-        if (picker.ShowDialog() == true)
+        bool? picked;
+        _modalDialogOpen = true;
+        try { picked = picker.ShowDialog(); }
+        finally { _modalDialogOpen = false; }
+        if (picked == true)
         {
             BypassAppsBox.Text = picker.SelectedAppsCsv;
             ValidationText.Text = T("Updated app list as a draft. Click Save to apply.", "Uygulama listesi taslak olarak güncellendi. Uygulamak için Kaydet'e tıklayın.");
@@ -1911,7 +2378,10 @@ public partial class MainWindow : Window
             BypassAppsBox.Text = string.Join(", ", SettingsStore.ParseAndValidateBypassApps(combined));
             ValidationText.Text = T("Added preset apps as a draft. Click Save to apply.", "Ön ayar uygulamaları taslak olarak eklendi. Uygulamak için Kaydet'e tıklayın.");
         }
-        catch { }
+        catch
+        {
+            ValidationText.Text = T("Fix invalid entries in the bypassed apps box before adding a preset.", "Ön ayar eklemeden önce tünel dışı uygulamalar alanındaki geçersiz girdileri düzeltin.");
+        }
     }
 
     private void PresetDiscordBtn_Click(object sender, RoutedEventArgs e) => AppendAppPreset(SingBoxConfigBuilder.DiscordPresetApps);
@@ -1924,6 +2394,8 @@ public partial class MainWindow : Window
         if (found != null)
         {
             SsidBox.Text = found.Ssid;
+            _settings.Ssid = found.Ssid;
+            SaveCurrentSettings();
             ValidationText.Text = T("Detected phone hotspot: ", "Algılanan telefon erişim noktası: ") + found.Ssid;
         }
         else
@@ -1940,6 +2412,9 @@ public partial class MainWindow : Window
 
     private async void CheckInternetBtn_Click(object sender, RoutedEventArgs e)
     {
+        CancelHealthCheck();
+        var checkCts = new CancellationTokenSource();
+        _healthCheckCts = checkCts;
         _healthChecking = true;
         _healthCode = "CHECKING";
         _healthReason = "";
@@ -1948,8 +2423,8 @@ public partial class MainWindow : Window
         try
         {
             string? proxyTarget = _proxyModeActive ? $"{_proxyModeHost}:8080" : null;
-            var report = await NetworkDoctor.RunFullCheckAsync(proxyTarget);
-            if (gen == _lastSessionGen && _active)
+            var report = await NetworkDoctor.RunFullCheckAsync(proxyTarget, checkCts.Token);
+            if (!checkCts.IsCancellationRequested && gen == _lastSessionGen && _active)
             {
                 _healthCode = report.HttpsOk ? "PASS" : "FAIL";
                 _healthLatencyMs = report.AvgLatencyMs;
@@ -1961,9 +2436,13 @@ public partial class MainWindow : Window
                 _healthReason = $"Doctor: HTTPS={report.HttpsDetail} avg={report.AvgLatencyMs}ms jitter={report.JitterMs}ms | UDP={report.UdpDetail}";
             }
         }
+        catch (OperationCanceledException)
+        {
+            // Disconnected or superseded by a newer check — keep silent.
+        }
         catch (Exception ex)
         {
-            if (gen == _lastSessionGen && _active)
+            if (!checkCts.IsCancellationRequested && gen == _lastSessionGen && _active)
             {
                 _healthCode = "FAIL";
                 _healthAt = DateTime.Now.ToString("HH:mm:ss");
@@ -1972,7 +2451,12 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _healthChecking = false;
+            if (ReferenceEquals(_healthCheckCts, checkCts))
+            {
+                _healthCheckCts = null;
+                _healthChecking = false;
+            }
+            checkCts.Dispose();
             UpdateUiState();
         }
     }
@@ -2007,10 +2491,20 @@ public partial class MainWindow : Window
             CustomDohBox.Focus();
             return;
         }
+        string splitMode = SplitTunnelModeCombo.SelectedIndex == 1 ? "include" : "exclude";
         string normalizedApps;
         try
         {
-            normalizedApps = string.Join(", ", SettingsStore.ParseAndValidateBypassApps(BypassAppsBox.Text));
+            string[] parsedApps = SettingsStore.ParseAndValidateBypassApps(BypassAppsBox.Text);
+            if (splitMode == "include" && parsedApps.Length == 0)
+            {
+                ValidationText.Text = T(
+                    "Include-only split tunnel requires at least one app (e.g. Discord.exe, chrome.exe).",
+                    "Yalnızca seçili uygulamalar modu için en az bir uygulama girin (örn. Discord.exe, chrome.exe).");
+                BypassAppsBox.Focus();
+                return;
+            }
+            normalizedApps = string.Join(", ", parsedApps);
         }
         catch
         {
@@ -2034,7 +2528,7 @@ public partial class MainWindow : Window
         _settings.BlockAds = BlockAdsCheck.IsChecked == true;
         _settings.BypassLan = BypassLanCheck.IsChecked == true;
         _settings.BlockQuic = BlockQuicCheck.IsChecked == true;
-        _settings.SplitTunnelMode = SplitTunnelModeCombo.SelectedIndex == 1 ? "include" : "exclude";
+        _settings.SplitTunnelMode = splitMode;
         _settings.BypassApps = normalizedApps;
         _settings.AdbPath = AdbPathBox.Text.Trim();
         _settings.EnableIPv6 = Ipv6Check.IsChecked == true;
@@ -2048,8 +2542,8 @@ public partial class MainWindow : Window
     private void DiscardSettingsBtn_Click(object sender, RoutedEventArgs e)
     {
         PopulateControlsFromSettings();
-        RefreshDnsChoices();
-        RefreshTunAndSplitChoices();
+        RefreshDnsChoices(preserveDraft: false);
+        RefreshTunAndSplitChoices(preserveDraft: false);
         ValidationText.Text = "";
     }
 
@@ -2079,32 +2573,78 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool TryCopyClipboard(string text)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText(text);
+            return true;
+        }
+        catch
+        {
+            ValidationText.Text = T("Windows clipboard is busy right now. Please try again.", "Windows panosu şu anda meşgul. Lütfen tekrar deneyin.");
+            return false;
+        }
+    }
+
+    private string ResolveCopyProxyHost() => _settings.ConnectionMode switch
+    {
+        "usb" => "127.0.0.1",
+        "usb_rndis" => UsbNetworkNative.FindActiveUsbRndisAdapter()?.PhoneGatewayIpv4 ?? _settings.PhoneAddress,
+        _ => _settings.PhoneAddress
+    };
+
     private void CopyReportBtn_Click(object sender, RoutedEventArgs e)
     {
-        System.Windows.Clipboard.SetText(DiagBox.Text);
-        ValidationText.Text = T("Report copied. Nothing was uploaded.", "Rapor kopyalandı. Hiçbir şey yüklenmedi.");
+        if (TryCopyClipboard(DiagBox.Text))
+        {
+            ValidationText.Text = T("Report copied. Nothing was uploaded.", "Rapor kopyalandı. Hiçbir şey yüklenmedi.");
+        }
     }
 
     private void CopyProxyBtn_Click(object sender, RoutedEventArgs e)
     {
-        string uri = $"socks5://{_settings.PhoneAddress}:{_settings.Port}";
-        System.Windows.Clipboard.SetText(uri);
-        ValidationText.Text = T("Copied SOCKS5 proxy for other devices: ", "Diğer cihazlar için SOCKS5 proxy kopyalandı: ") + uri;
+        string uri = $"socks5://{ResolveCopyProxyHost()}:{_settings.Port}";
+        if (TryCopyClipboard(uri))
+        {
+            ValidationText.Text = T("Copied SOCKS5 proxy for other devices: ", "Diğer cihazlar için SOCKS5 proxy kopyalandı: ") + uri;
+        }
     }
 
     private void CopyHttpProxyBtn_Click(object sender, RoutedEventArgs e)
     {
-        string host = _settings.ConnectionMode == "usb" ? "127.0.0.1" : _settings.PhoneAddress;
-        string pac = $"http://{host}:8080/proxy.pac";
-        System.Windows.Clipboard.SetText(pac);
-        ValidationText.Text = T("Copied Auto-Proxy (PAC) URL for iPhone/Mac/Console: ", "iPhone/Mac/Konsol için Otomatik Proxy (PAC) adresi kopyalandı: ") + pac;
+        string pac = $"http://{ResolveCopyProxyHost()}:8080/proxy.pac";
+        if (TryCopyClipboard(pac))
+        {
+            ValidationText.Text = T("Copied Auto-Proxy (PAC) URL for iPhone/Mac/Console: ", "iPhone/Mac/Konsol için Otomatik Proxy (PAC) adresi kopyalandı: ") + pac;
+        }
     }
 
     private void OpenLogBtn_Click(object sender, RoutedEventArgs e)
     {
-        string path = Path.Combine(_runtimeDir, "client-error.log");
-        if (!File.Exists(path)) path = Path.Combine(_runtimeDir, "client.log");
-        if (File.Exists(path)) Process.Start(new ProcessStartInfo("notepad.exe", $"\"{path}\"") { UseShellExecute = true });
+        string serviceRuntime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AkisLink", "Runtime");
+        string[] searchDirs = _serviceAvailable ? [serviceRuntime, _runtimeDir] : [_runtimeDir, serviceRuntime];
+        string? found = null;
+        foreach (string dir in searchDirs)
+        {
+            string errLog = Path.Combine(dir, "client-error.log");
+            if (File.Exists(errLog)) { found = errLog; break; }
+            string stdLog = Path.Combine(dir, "client.log");
+            if (File.Exists(stdLog)) { found = stdLog; break; }
+        }
+        if (found == null)
+        {
+            ValidationText.Text = T("No technical log file exists yet. Connect once to generate one.", "Henüz teknik günlük dosyası yok. Oluşturmak için bir kez bağlanın.");
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo("notepad.exe", $"\"{found}\"") { UseShellExecute = true });
+        }
+        catch
+        {
+            ValidationText.Text = T("Could not open the technical log file.", "Teknik günlük dosyası açılamadı.");
+        }
     }
 
     private void TrayIcon_MouseUp(object? sender, System.Windows.Forms.MouseEventArgs e)
@@ -2116,7 +2656,7 @@ public partial class MainWindow : Window
         });
     }
 
-    private async void MainWindow_Closing(object? sender, CancelEventArgs e)
+    private void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
         if (_smokeTest) return;
         if (!_exitRequested && _settings.MinimizeToTray)
@@ -2125,18 +2665,63 @@ public partial class MainWindow : Window
             Hide();
             return;
         }
-        if (_active || _pending) await StopConnectionAsync();
+        if (!_shutdownCleanupDone && (_active || _pending || _connectionOpInFlight))
+        {
+            e.Cancel = true;
+            if (!_closingInProgress)
+            {
+                _closingInProgress = true;
+                _ = ShutdownAndCloseAsync();
+            }
+        }
+    }
+
+    private async Task ShutdownAndCloseAsync()
+    {
+        _pollTimer.Stop();
+        CancelProxyStart();
+        CancelHealthCheck();
+        CancelUpdateDownload();
+        try
+        {
+            for (int i = 0; i < 30 && _connectionOpInFlight; i++)
+            {
+                await Task.Delay(100);
+            }
+            if (_active || _pending)
+            {
+                await StopConnectionAsync();
+            }
+            else
+            {
+                FlushSessionHistoryIfActive();
+            }
+        }
+        catch { }
+        finally
+        {
+            _shutdownCleanupDone = true;
+            _exitRequested = true;
+            Close();
+        }
     }
 
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
         _pollTimer.Stop();
+        CancelHealthCheck();
+        CancelProxyStart();
+        CancelUpdateDownload();
+        FlushSessionHistoryIfActive();
         if (_proxyModeActive && !_smokeTest)
         {
             WindowsProxyManager.RestoreIfNeeded(_runtimeDir);
         }
+        DisposePortableWorker();
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
+        _trayIconHandle?.Dispose();
+        _trayIconHandle = null;
         _trayPopup?.Close();
         _showWindowEvent?.Dispose();
         _healthHttp.Dispose();

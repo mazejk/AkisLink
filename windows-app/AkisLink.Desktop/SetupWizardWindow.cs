@@ -124,6 +124,13 @@ public sealed class SetupWizardWindow : Window
         Foreground = (System.Windows.Media.Brush)Resources["Ink"];
         if (_subtitleText != null) _subtitleText.Foreground = (System.Windows.Media.Brush)Resources["Muted"];
         if (_titleText != null) _titleText.Foreground = (System.Windows.Media.Brush)Resources["Ink"];
+        foreach (var btn in new[] { _skipBtn, _backBtn })
+        {
+            if (btn == null) continue;
+            btn.Background = (System.Windows.Media.Brush)Resources["Surface"];
+            btn.Foreground = (System.Windows.Media.Brush)Resources["Ink"];
+            btn.BorderBrush = (System.Windows.Media.Brush)Resources["Line"];
+        }
     }
 
     private void UpdateThemeAndRedraw()
@@ -192,16 +199,20 @@ public sealed class SetupWizardWindow : Window
                 _draft.ConnectionMode = "wifi";
                 _draft.RoutingMode = "tun";
                 _draft.SplitTunnelMode = "exclude";
+                _draft.BypassApps = "";
                 _draft.DataSaver = false;
                 break;
             case 1: // USB Direct fastest
                 _draft.ConnectionMode = "usb_rndis";
                 _draft.RoutingMode = "tun";
                 _draft.SplitTunnelMode = "exclude";
+                _draft.BypassApps = "";
                 _draft.DataSaver = false;
                 break;
             case 2: // Gaming & Discord low latency
                 _draft.RoutingMode = "tun";
+                _draft.SplitTunnelMode = "exclude";
+                _draft.BypassApps = "";
                 _draft.Mtu = 1380;
                 _draft.TunStack = "mixed";
                 _draft.BlockAds = true;
@@ -212,9 +223,11 @@ public sealed class SetupWizardWindow : Window
                 _draft.RoutingMode = "tun";
                 _draft.SplitTunnelMode = "include";
                 _draft.BypassApps = SingBoxConfigBuilder.DiscordPresetApps + ", " + SingBoxConfigBuilder.BrowserPresetApps;
+                _draft.DataSaver = false;
                 break;
             case 4: // No Admin (System Proxy)
                 _draft.RoutingMode = "proxy";
+                _draft.DataSaver = false;
                 break;
         }
     }

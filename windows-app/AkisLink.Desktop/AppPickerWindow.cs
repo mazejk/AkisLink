@@ -55,11 +55,17 @@ public sealed class AppPickerWindow : Window
         Foreground = (System.Windows.Media.Brush)Resources["Ink"];
 
         var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try
+        if (!string.IsNullOrWhiteSpace(existingCsv))
         {
-            foreach (string app in SettingsStore.ParseAndValidateBypassApps(existingCsv)) existing.Add(app);
+            foreach (string rawPart in existingCsv.Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+            {
+                try
+                {
+                    foreach (string app in SettingsStore.ParseAndValidateBypassApps(rawPart)) existing.Add(app);
+                }
+                catch { }
+            }
         }
-        catch { }
 
         var candidates = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string a in existing) candidates.Add(a);
@@ -73,7 +79,9 @@ public sealed class AppPickerWindow : Window
                     string exe = proc.ProcessName + ".exe";
                     if (!NoiseProcesses.Contains(exe) && !NoiseProcesses.Contains(proc.ProcessName))
                     {
-                        candidates.Add(exe);
+                        // Only list process names that pass SettingsStore validation so Apply + Save never rejects them.
+                        string[] validated = SettingsStore.ParseAndValidateBypassApps(exe);
+                        if (validated.Length == 1) candidates.Add(validated[0]);
                     }
                 }
                 catch { }
