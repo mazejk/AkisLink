@@ -1,0 +1,30 @@
+﻿$ErrorActionPreference = 'Stop'
+$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Start-Process powershell.exe -Verb RunAs -ArgumentList @('-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $PSCommandPath + '"'))
+    return
+}
+. (Join-Path $PSScriptRoot 'Runtime.ps1')
+$runtime = Get-SplitWireRuntime
+New-Item -ItemType Directory -Path $runtime -Force | Out-Null
+$log = Join-Path $runtime 'waiting-client.log'
+$cancel = Join-Path $runtime 'waiting-stop'
+try {
+    if (Test-Path -LiteralPath $cancel) { Remove-Item -LiteralPath $cancel }
+    'Waiting up to ten minutes for DIRECT-SW-SplitWire...' | Set-Content -LiteralPath $log
+    Write-Host 'Waiting for DIRECT-SW-SplitWire. Now start the phone hotspot and connect this PC to it.'
+    $deadline = [DateTime]::UtcNow.AddMinutes(10)
+    do {
+        if (Test-Path -LiteralPath $cancel) { 'Waiting cancelled.' | Add-Content -LiteralPath $log; return }
+        $connected = [bool]((& netsh wlan show interfaces) | Select-String '^\s*SSID\s*:\s*DIRECT-SW-SplitWire\s*$')
+        if (-not $connected) { Start-Sleep -Seconds 2 }
+    } until ($connected -or [DateTime]::UtcNow -ge $deadline)
+    if (-not $connected) { throw 'No hotspot connection detected; no routes activated.' }
+    # Allow the phone proxy and Wi-Fi address to finish coming up.
+    Start-Sleep -Seconds 3
+    if (Test-Path -LiteralPath $cancel) { return }
+    Write-Host 'Hotspot detected. Starting internet routing...'
+    & (Join-Path $PSScriptRoot 'Connect-Hotspot.ps1') *> $log
+} catch {
+    $_ | Out-String | Add-Content -LiteralPath $log
+}

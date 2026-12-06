@@ -1,0 +1,28 @@
+package io.github.dovecoteescapee.byedpi.hotspot
+
+import android.content.Context
+import java.util.UUID
+import java.util.Locale
+
+class HotspotSettings(context: Context) {
+    private val prefs = context.getSharedPreferences("hotspot", Context.MODE_PRIVATE)
+    val name: String get() = prefs.getString("name", "DIRECT-AL-AkisLink")!!
+    val password: String get() = prefs.getString("password", null) ?: UUID.randomUUID()
+        .toString().replace("-", "").take(16).also { prefs.edit().putString("password", it).apply() }
+    val band: Int get() = prefs.getInt("band", 0).coerceIn(0, 2)
+    val strategy: Int get() = prefs.getInt("strategy", 2).coerceIn(0, HotspotActivity.profiles.lastIndex)
+    val bypass: Boolean get() = prefs.getBoolean("bypass", false)
+    var language: String
+        get() = prefs.getString("language", if (Locale.getDefault().language == "tr") "tr" else "en")!!
+        set(value) { prefs.edit().putString("language", if (value == "tr") "tr" else "en").apply() }
+    var theme: Int
+        get() = prefs.getInt("theme", 0).coerceIn(0, 2)
+        set(value) { prefs.edit().putInt("theme", value.coerceIn(0, 2)).apply() }
+    val config: HotspotConfig get() = HotspotConfig(name, password, band, strategy, bypass)
+    fun save(name: String, password: String, band: Int, strategy: Int, bypass: Boolean) {
+        HotspotConfig(name, password, band, strategy, bypass).validate()
+        prefs.edit().putString("name", name).putString("password", password).putInt("band", band)
+            .putInt("strategy", strategy).putBoolean("bypass", bypass).apply()
+    }
+    fun save(config: HotspotConfig) = save(config.name, config.password, config.band, config.strategy, config.bypass)
+}

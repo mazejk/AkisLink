@@ -1,0 +1,48 @@
+﻿param([Parameter(Mandatory=$true)][string]$SettingsPath)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Runtime.ps1')
+$runtime = Get-SplitWireRuntime
+$log = Join-Path $runtime 'desktop-client.log'
+$cancel = Join-Path $runtime 'waiting-stop'
+. (Join-Path $PSScriptRoot 'SessionState.ps1')
+$workerMutex = [Threading.Mutex]::new($false, 'Local\SplitWireHotspotWorker')
+$workerLocked = $false
+try { $workerLocked = $workerMutex.WaitOne(0) }
+catch [Threading.AbandonedMutexException] { $workerLocked = $true }
+if (-not $workerLocked) { Set-ClientState 'FAILED' 'CLIENT_ALREADY_RUNNING'; $workerMutex.Dispose(); return }
+$stage = 'SETTINGS_INVALID'
+try {
+    $settings = Get-Content -LiteralPath $SettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ([string]::IsNullOrWhiteSpace($settings.ssid) -or [Text.Encoding]::UTF8.GetByteCount($settings.ssid) -gt 32 -or $settings.ssid -match '[\x00-\x1f]') {
+        throw 'Enter the Wi-Fi name displayed on the phone.'
+    }
+    if (Test-Path -LiteralPath $cancel) { Remove-Item -LiteralPath $cancel }
+    $stage = 'WIFI_TIMEOUT'
+    Set-ClientState 'WAIT_WIFI'
+    'Waiting for phone Wi-Fi. Join the selected hotspot in Windows Wi-Fi settings.' | Set-Content -LiteralPath $log
+    $wlanPattern = '^\s*SSID\s*:\s*' + [regex]::Escape($settings.ssid) + '\s*$'
+    if (-not ((& netsh wlan show interfaces) | Select-String $wlanPattern)) {
+        & netsh wlan connect ("name=" + $settings.ssid) *> $null
+    }
+    $deadline = [DateTime]::UtcNow.AddMinutes(10)
+    do {
+        if (Test-Path -LiteralPath $cancel) { Set-ClientState 'STOPPED'; return }
+        $connected = [bool]((& netsh wlan show interfaces) | Select-String $wlanPattern)
+        if (-not $connected) { Start-Sleep -Seconds 2 }
+    } until ($connected -or [DateTime]::UtcNow -ge $deadline)
+    if (-not $connected) { throw 'Phone Wi-Fi was not connected within ten minutes. Click Connect to retry.' }
+    Start-Sleep -Seconds 3
+    if (Test-Path -LiteralPath $cancel) { Set-ClientState 'STOPPED'; return }
+    $stage = 'ROUTING_FAILED'
+    & (Join-Path $PSScriptRoot 'Connect-Hotspot.ps1') -ExpectedSsid $settings.ssid `
+        -PhoneAddress $settings.phoneAddress -Port ([int]$settings.port) `
+        -InterfaceAlias $settings.interfaceAlias -EnableIPv6:([bool]$settings.ipv6) *> $log
+} catch {
+    ('Could not connect: ' + $_.Exception.Message) | Set-Content -LiteralPath $log
+    $lastState = $null
+    try { $lastState = Get-Content -LiteralPath (Join-Path $runtime 'session-state.json') -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+    if ($lastState.phase -ne 'FAILED') { Set-ClientState 'FAILED' $stage }
+} finally {
+    $workerMutex.ReleaseMutex()
+    $workerMutex.Dispose()
+}
