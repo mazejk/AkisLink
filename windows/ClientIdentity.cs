@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace SplitWireNative {
     public sealed class WifiInterfaceStatus {
@@ -12,7 +14,18 @@ namespace SplitWireNative {
         public string Ssid { get; set; }
     }
 
+    public sealed class TelemetrySnapshot {
+        public bool Available { get; set; }
+        public long DownloadTotal { get; set; }
+        public long UploadTotal { get; set; }
+        public int ActiveConnections { get; set; }
+    }
+
     public static class ClientIdentity {
+        private static readonly Regex RxDownloadTotal = new Regex("\"downloadTotal\"\\s*:\\s*(\\d+)", RegexOptions.Compiled);
+        private static readonly Regex RxUploadTotal = new Regex("\"uploadTotal\"\\s*:\\s*(\\d+)", RegexOptions.Compiled);
+        private static readonly Regex RxConnectionId = new Regex("\"id\"\\s*:\\s*\"", RegexOptions.Compiled);
+
         public static void SaveTextAtomic(string path, string text) {
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try {
@@ -40,6 +53,41 @@ namespace SplitWireNative {
                 var path = new StringBuilder((int)length);
                 return QueryFullProcessImageName(handle, 0, path, ref length) ? path.ToString() : null;
             } finally { CloseHandle(handle); }
+        }
+
+        public static TelemetrySnapshot FetchTelemetry(int port, string secret) {
+            var empty = new TelemetrySnapshot { Available = false };
+            if (port < 1 || port > 65535) return empty;
+            try {
+                var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/connections");
+                req.Method = "GET";
+                req.Proxy = null;
+                req.Timeout = 500;
+                req.ReadWriteTimeout = 500;
+                req.KeepAlive = false;
+                if (!string.IsNullOrEmpty(secret)) {
+                    req.Headers["Authorization"] = "Bearer " + secret;
+                }
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var stream = resp.GetResponseStream())
+                using (var reader = new StreamReader(stream, Encoding.UTF8)) {
+                    string body = reader.ReadToEnd();
+                    long dl = 0, ul = 0;
+                    var mDl = RxDownloadTotal.Match(body);
+                    if (mDl.Success) long.TryParse(mDl.Groups[1].Value, out dl);
+                    var mUl = RxUploadTotal.Match(body);
+                    if (mUl.Success) long.TryParse(mUl.Groups[1].Value, out ul);
+                    int conns = RxConnectionId.Matches(body).Count;
+                    return new TelemetrySnapshot {
+                        Available = true,
+                        DownloadTotal = dl,
+                        UploadTotal = ul,
+                        ActiveConnections = conns
+                    };
+                }
+            } catch {
+                return empty;
+            }
         }
 
         // Native WLAN API P/Invoke for locale-independent, zero-process-spawn Wi-Fi checks.
@@ -91,10 +139,6 @@ namespace SplitWireNative {
                             int valueType;
                             Guid guid = info.InterfaceGuid;
                             if (WlanQueryInterface(handle, ref guid, WlanIntfOpcodeCurrentConnection, IntPtr.Zero, out dataSize, out connPtr, out valueType) == 0 && connPtr != IntPtr.Zero && dataSize >= 556) {
-                                // WLAN_CONNECTION_ATTRIBUTES layout:
-                                // offset 0: isState (4), offset 4: wlanConnectionMode (4),
-                                // offset 8: strProfileName[256] (512 bytes UTF-16),
-                                // offset 520: dot11Ssid.uSSIDLength (4), offset 524: dot11Ssid.ucSSID[32]
                                 int ssidLen = Marshal.ReadInt32(connPtr, 520);
                                 if (ssidLen > 0 && ssidLen <= 32) {
                                     byte[] raw = new byte[ssidLen];

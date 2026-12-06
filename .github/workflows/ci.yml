@@ -94,8 +94,8 @@ jobs:
           }
           & .\windows\Connect-Hotspot.ps1 -CheckOnly -DnsPreset custom -CustomDohUrl 'https://1.1.1.1/dns-query' -EnableIPv6 -BypassLan -BlockQuic -Mtu 1280
           if ($LASTEXITCODE -ne 0) { throw "Config check failed for custom IP DoH + IPv6 + QUIC" }
-          & .\windows\Connect-Hotspot.ps1 -CheckOnly -DnsPreset custom -CustomDohUrl 'https://dns.google/dns-query' -BypassLan -Mtu 1500
-          if ($LASTEXITCODE -ne 0) { throw "Config check failed for custom hostname DoH" }
+          & .\windows\Connect-Hotspot.ps1 -CheckOnly -DnsPreset custom -CustomDohUrl 'https://dns.google/dns-query' -BypassLan -DataSaver -BypassApps 'steam.exe, OneDrive.exe' -Mtu 1500
+          if ($LASTEXITCODE -ne 0) { throw "Config check failed for custom hostname DoH + DataSaver + BypassApps" }
 
       - name: Run WPF UI smoke test
         shell: powershell

@@ -51,11 +51,14 @@ try {
     $mtu = if ($settings.mtu) { [int]$settings.mtu } else { 1400 }
     $bypassLan = if ($null -ne $settings.bypassLan) { [bool]$settings.bypassLan } else { $true }
     $blockQuic = if ($null -ne $settings.blockQuic) { [bool]$settings.blockQuic } else { $false }
+    $dataSaver = if ($null -ne $settings.dataSaver) { [bool]$settings.dataSaver } else { $true }
+    $bypassApps = if ($settings.bypassApps) { [string]$settings.bypassApps } else { '' }
     $interfaceAlias = if ($settings.interfaceAlias) { [string]$settings.interfaceAlias } else { 'Auto' }
     & (Join-Path $PSScriptRoot 'Connect-Hotspot.ps1') -ExpectedSsid $settings.ssid `
         -PhoneAddress $settings.phoneAddress -Port ([int]$settings.port) `
         -InterfaceAlias $interfaceAlias -DnsPreset $dnsPreset -CustomDohUrl $customDohUrl `
         -Mtu $mtu -BypassLan:$bypassLan -BlockQuic:$blockQuic `
+        -DataSaver:$dataSaver -BypassApps $bypassApps `
         -EnableIPv6:([bool]$settings.ipv6) *> $log
 } catch {
     ('Could not connect: ' + $_.Exception.Message) | Set-Content -LiteralPath $log

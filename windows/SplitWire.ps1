@@ -19,6 +19,8 @@ $script:settings=@{
     mtu=1400
     bypassLan=$true
     blockQuic=$false
+    dataSaver=$true
+    bypassApps=''
     language=$(if([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'tr'){'tr'}else{'en'})
     minimizeToTray=$true
     theme='system'
@@ -32,6 +34,26 @@ if($script:settings.dnsPreset -notin @('cloudflare','google','quad9','adguard','
 if([int]$script:settings.mtu -lt 1280 -or [int]$script:settings.mtu -gt 1500){$script:settings.mtu=1400}
 function Save-Settings {[SplitWireNative.ClientIdentity]::SaveTextAtomic($settingsPath,($script:settings|ConvertTo-Json))}
 function T([string]$en,[string]$tr){if($script:settings.language -eq 'tr'){$tr.Replace('\n',"`n")}else{$en.Replace('\n',"`n")}}
+function Format-ByteSize([long]$bytes){
+    if($bytes -lt 0){$bytes=0}
+    if($bytes -lt 1024){return "$bytes B"}
+    if($bytes -lt 1048576){return ('{0:N1} KB' -f ($bytes/1024.0))}
+    if($bytes -lt 1073741824){return ('{0:N1} MB' -f ($bytes/1048576.0))}
+    return ('{0:N2} GB' -f ($bytes/1073741824.0))
+}
+function Validate-BypassApps([string]$raw){
+    if([string]::IsNullOrWhiteSpace($raw)){return ''}
+    $clean=[Collections.Generic.List[string]]::new();$seen=@{}
+    foreach($part in ($raw -split '[,;\r\n]+')){
+        $item=$part.Trim()
+        if([string]::IsNullOrWhiteSpace($item)){continue}
+        if($item -match '[\\/:*?"<>|]' -or $item -match '^\.\.' -or $item -notmatch '^[A-Za-z0-9._ -]{1,80}$'){throw 'BYPASS_APPS_INVALID'}
+        if($item -notmatch '\.[A-Za-z0-9]{1,8}$'){$item="$item.exe"}
+        $k=$item.ToLowerInvariant()
+        if(-not $seen.ContainsKey($k)){$seen[$k]=$true;$clean.Add($item)}
+    }
+    return ($clean -join ', ')
+}
 [xml]$layout=@"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="AkisLink" Width="960" Height="740" MinWidth="860" MinHeight="640" WindowStartupLocation="CenterScreen" WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="CanResizeWithGrip" FontFamily="Segoe UI" FontSize="14" Foreground="{DynamicResource Ink}">
 <Window.Resources>
@@ -140,6 +162,7 @@ $null=Label $homePage 'Your phone. Your connection.' 'Telefonunuz. Bağlantını
 $hero=Card $homePage
 $status=Label $hero '' '' 42 22
 $hint=Label $hero '' '' 65 14
+$telemetry=Label $hero '' '' 28 13;$telemetry.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty,'Muted');$telemetry.Visibility='Collapsed'
 $null=Label $hero 'Phone Wi-Fi network' 'Telefon Wi-Fi ağı' 28 12
 $network=TextField $hero $script:settings.ssid
 $action=Button $hero 'Connect' 'Bağlan' 210;$action.Background=[Windows.Media.BrushConverter]::new().ConvertFromString('#1277C7');$action.Foreground=[Windows.Media.Brushes]::White
@@ -147,7 +170,7 @@ $row=Row $homePage;$wifi=Button $row 'Open Wi-Fi' 'Wi-Fi aç';$detectWifi=Button
 $health=Label $homePage '' '' 60
 $presetCard=Card $homePage
 $null=Label $presetCard 'Choose a preset on your phone' 'Telefonda bir ön ayar seçin' 30 17
-$null=Label $presetCard 'Default • mobile forwarding, DPI bypass off.\nDefault + DPI Bypass • adds the tested OOB method for restricted platforms.\nSmart Auto-Bypass • connects directly first and enables OOB only when blocked.\nCustom • tune methods in Advanced.' 'Varsayılan • mobil iletim, DPI engel aşma kapalı.\nVarsayılan + DPI engel aşma • kısıtlı platformlar için test edilmiş OOB yöntemini ekler.\nAkıllı Otomatik Engel Aşma • önce doğrudan bağlanır, yalnızca engelde OOB açar.\nÖzel • Gelişmiş bölümünde yöntemleri ayarlayın.' 110
+$null=Label $presetCard 'Default • mobile forwarding, DPI bypass off.\nDefault + DPI Bypass • adds the tested OOB method for restricted platforms.\nSmart Auto-Bypass • connects directly first and enables OOB only when blocked.\nCustom • tune methods or run the carrier strategy tester on your phone.' 'Varsayılan • mobil iletim, DPI engel aşma kapalı.\nVarsayılan + DPI engel aşma • kısıtlı platformlar için test edilmiş OOB yöntemini ekler.\nAkıllı Otomatik Engel Aşma • önce doğrudan bağlanır, yalnızca engelde OOB açar.\nÖzel • telefonda yöntemleri ayarlayın veya operatör testini çalıştırın.' 115
 $null=Label $homePage 'Closing hides the app in the tray. Disconnect stops routing.' 'Kapatmak uygulamayı sistem tepsisine gizler. Bağlantıyı kes, yönlendirmeyi durdurur.' 50 12
 $null=Label $settingsPage 'Make it yours' 'Size göre ayarlayın' 40 27
 $settingsNotice=Label $settingsPage '' '' 75
@@ -215,8 +238,11 @@ Refresh-DnsLabels
 Update-CustomDohVisibility
 $null=Label $advancedPanel 'TUN MTU • 1280 to 1500 (1400 recommended for cellular UDP)' 'TUN MTU • 1280 ile 1500 arası (mobil UDP için 1400 önerilir)' 30 12
 $mtuField=TextField $advancedPanel ([string]$script:settings.mtu)
+$dataSaver=Check $advancedPanel 'Data saver • pause Windows Update & OneDrive while tethered' 'Veri tasarrufu • bağlıyken Windows Update ve OneDrive''ı duraklat' ([bool]$script:settings.dataSaver)
 $bypassLan=Check $advancedPanel 'Bypass local LAN (192.168.x.x / 10.x.x.x)' 'Yerel ağı (LAN) atla (192.168.x.x / 10.x.x.x)' ([bool]$script:settings.bypassLan)
 $blockQuic=Check $advancedPanel 'Block QUIC (UDP 443) • forces browsers to TCP for DPI bypass' 'QUIC (UDP 443) engelle • tarayıcıları DPI aşma için TCP''ye yönlendirir' ([bool]$script:settings.blockQuic)
+$null=Label $advancedPanel 'Bypassed apps (split tunnel) • comma-separated .exe names, e.g. steam.exe' 'Tünel dışı uygulamalar (bölünmüş tünel) • virgülle ayrılmış .exe adları, örn. steam.exe' 30 12
+$bypassAppsField=TextField $advancedPanel ([string]$script:settings.bypassApps)
 $ipv6=Check $advancedPanel 'IPv6 destinations • experimental' 'IPv6 hedefleri • deneysel' ([bool]$script:settings.ipv6)
 $null=Label $advancedPanel 'Requires working cellular IPv6. IPv4 is the tested default. This setting does not disable IPv6 elsewhere in Windows.' 'Çalışan mobil IPv6 gerekir. Test edilmiş varsayılan IPv4''tür. Bu ayar Windows''un diğer bağlantılarında IPv6''yı kapatmaz.' 70 12
 $paste=Button $advancedPanel 'Paste phone setup' 'Telefon kurulumunu yapıştır'
@@ -231,8 +257,10 @@ $null=Label $help 'Before joining GSBWIFI or eduroam, disconnect AkisLink. Capti
 $null=Label $help 'Preview limitations: carrier sharing accounting, sustained stability and game/voice performance are unverified. A successful internet check does not confirm carrier billing or every app. USB remains a TCP diagnostic using ADB.' 'Ön sürüm sınırlamaları: operatör paylaşım kotası, uzun süreli kararlılık ve oyun/ses performansı doğrulanmadı. Başarılı internet kontrolü operatör kotasını veya tüm uygulamaları doğrulamaz. USB, ADB kullanan TCP tanılamasıdır.' 100 12
 $null=Label $diagnosticPage 'Understand what happened' 'Ne olduğunu anlayın' 40 27
 $diagnostics=TextField $diagnosticPage '';$diagnostics.IsReadOnly=$true;$diagnostics.AcceptsReturn=$true;$diagnostics.VerticalScrollBarVisibility='Auto';$diagnostics.Height=250;$diagnostics.FontFamily='Consolas';$diagnostics.FontSize=13
-$report=Button $diagnosticPage 'Copy private-safe report' 'Gizli bilgiler çıkarılmış raporu kopyala'
-$logs=Button $diagnosticPage 'Open technical log' 'Teknik günlüğü aç'
+$diagRow=Row $diagnosticPage
+$report=Button $diagRow 'Copy private-safe report' 'Gizli bilgiler çıkarılmış raporu kopyala'
+$copyProxy=Button $diagRow 'Copy SOCKS5 proxy' 'SOCKS5 proxy kopyala'
+$logs=Button $diagRow 'Open technical log' 'Teknik günlüğü aç'
 $null=Label $diagnosticPage 'Reports exclude passwords, browsing history and Wi-Fi names. Nothing is uploaded automatically. Raw logs may contain addresses and English engine messages. Internet check sends one small HTTPS request to Google''s connectivity endpoint.' 'Raporlar parolaları, gezinme geçmişini ve Wi-Fi adlarını içermez. Hiçbir şey otomatik yüklenmez. Ham günlükler adresler ve İngilizce motor iletileri içerebilir. İnternet kontrolü Google''ın bağlantı uç noktasına küçük bir HTTPS isteği gönderir.' 110 12
 function Apply-Theme {
     $dark=$script:settings.theme -eq 'dark'
@@ -252,13 +280,16 @@ function Guard([scriptblock]$operation){try{& $operation}catch{$validation.Text=
 function On-Click($control,[scriptblock]$operation){$handler={Guard $operation}.GetNewClosure();$control.Add_Click($handler)}
 $script:worker=$null;$script:pending=$false;$script:active=$false;$script:lastError='';$script:healthCode='UNKNOWN';$script:healthJob=$null;$script:healthGeneration='';$script:healthAt='';$script:sessionFingerprint=''
 $script:exitRequested=$false;$script:healthReason='';$script:lastSession='';$script:lastDiagnostics=''
+$script:apiPort=0;$script:apiSecret='';$script:sessionStartedUtc=$null;$script:prevDl=0L;$script:prevUl=0L;$script:prevPollUtc=$null
 function Fingerprint($s){
     $dns=if($s.dnsPreset){$s.dnsPreset}else{'cloudflare'}
     $doh=if($s.customDohUrl){$s.customDohUrl}else{''}
     $m=if($s.mtu){[int]$s.mtu}else{1400}
     $lan=if($null -ne $s.bypassLan){[bool]$s.bypassLan}else{$true}
     $quic=if($null -ne $s.blockQuic){[bool]$s.blockQuic}else{$false}
-    @($s.ssid,$s.phoneAddress,$s.port,$s.interfaceAlias,$s.ipv6,$dns,$doh,$m,$lan,$quic) -join '|'
+    $saver=if($null -ne $s.dataSaver){[bool]$s.dataSaver}else{$true}
+    $apps=if($s.bypassApps){[string]$s.bypassApps}else{''}
+    @($s.ssid,$s.phoneAddress,$s.port,$s.interfaceAlias,$s.ipv6,$dns,$doh,$m,$lan,$quic,$saver,$apps) -join '|'
 }
 function Applied-Session {
     $path=Join-Path $runtime 'applied-settings.json'
@@ -277,6 +308,47 @@ function Recovery-Message([string]$code) {
         default {T 'Connection stopped. Check the phone hotspot, mobile data and administrator permission, then retry.' 'Bağlantı durdu. Telefon erişim noktasını, mobil veriyi ve yönetici iznini kontrol edip tekrar deneyin.'}
     }
 }
+function Update-Telemetry([bool]$isActive) {
+    if(-not $isActive){
+        $telemetry.Visibility='Collapsed'
+        $script:apiPort=0;$script:apiSecret='';$script:sessionStartedUtc=$null;$script:prevDl=0L;$script:prevUl=0L;$script:prevPollUtc=$null
+        return ''
+    }
+    if($script:apiPort -le 0){
+        $apiPath=Join-Path $runtime 'api-session.json'
+        if(Test-Path -LiteralPath $apiPath){
+            try{
+                $apiInfo=Get-Content -LiteralPath $apiPath -Raw -Encoding UTF8|ConvertFrom-Json
+                $script:apiPort=[int]$apiInfo.port;$script:apiSecret=[string]$apiInfo.secret
+                if($apiInfo.startedUtc){$script:sessionStartedUtc=[DateTime]::Parse($apiInfo.startedUtc).ToUniversalTime()}
+            }catch{}
+        }
+    }
+    $snap=[SplitWireNative.ClientIdentity]::FetchTelemetry($script:apiPort,$script:apiSecret)
+    if(-not $snap.Available){
+        $telemetry.Visibility='Collapsed'
+        return ''
+    }
+    $now=[DateTime]::UtcNow
+    $dlRate=0L;$ulRate=0L
+    if($script:prevPollUtc){
+        $dt=($now - $script:prevPollUtc).TotalSeconds
+        if($dt -ge 0.2){
+            $dlRate=[long][Math]::Max(0,($snap.DownloadTotal - $script:prevDl)/$dt)
+            $ulRate=[long][Math]::Max(0,($snap.UploadTotal - $script:prevUl)/$dt)
+        }
+    }
+    $script:prevDl=$snap.DownloadTotal;$script:prevUl=$snap.UploadTotal;$script:prevPollUtc=$now
+    $uptimeText=''
+    if($script:sessionStartedUtc){
+        $span=$now - $script:sessionStartedUtc
+        if($span.TotalSeconds -ge 0){$uptimeText=' • '+$span.ToString('hh\:mm\:ss')}
+    }
+    $totalText=Format-ByteSize ($snap.DownloadTotal + $snap.UploadTotal)
+    $telemetry.Text=(T "↓ $(Format-ByteSize $dlRate)/s • ↑ $(Format-ByteSize $ulRate)/s • Session: $totalText • Active: $($snap.ActiveConnections)$uptimeText" "↓ $(Format-ByteSize $dlRate)/s • ↑ $(Format-ByteSize $ulRate)/s • Oturum: $totalText • Aktif: $($snap.ActiveConnections)$uptimeText")
+    $telemetry.Visibility='Visible'
+    return $totalText
+}
 function Update-State {
     $active=$false;$ownedPid=0;$pidPath=Join-Path $runtime 'client.pid'
     if(Test-Path -LiteralPath $pidPath){
@@ -292,11 +364,11 @@ function Update-State {
     $statePath=Join-Path $runtime 'session-state.json';$stateCode=''
     if(Test-Path -LiteralPath $statePath){try{$state=Get-Content -LiteralPath $statePath -Raw -Encoding UTF8|ConvertFrom-Json;$stateCode=[string]$state.code;if(-not $active -and $state.phase -eq 'FAILED'){$script:lastError=$stateCode}}catch{}}
     $generation=if($active){[string]$ownedPid}else{''}
-    if($script:lastSession -ne $generation){$script:healthCode='UNKNOWN';$script:healthAt='';$script:lastSession=$generation}
+    if($script:lastSession -ne $generation){$script:healthCode='UNKNOWN';$script:healthAt='';$script:lastSession=$generation;$script:apiPort=0}
     if($active){
         $status.Text=T 'Routing ready • internet check needed' 'Yönlendirme hazır • internet kontrolü gerekli';$status.Foreground=[Windows.Media.Brushes]::SteelBlue
         if($script:healthCode -eq 'PASS'){$status.Text=T 'Internet check passed' 'İnternet kontrolü başarılı';$status.Foreground=[Windows.Media.Brushes]::ForestGreen}
-        $hint.Text=T 'The forwarding engine is running. Use Check connection to verify internet; test individual apps separately.' 'İletim motoru çalışıyor. İnterneti doğrulamak için Bağlantıyı kontrol et''i kullanın; uygulamaları ayrıca test edin.'
+        $hint.Text=T 'The forwarding engine is running. Use Check internet to verify; test individual apps separately.' 'İletim motoru çalışıyor. Doğrulamak için İnterneti kontrol et''i kullanın; uygulamaları ayrıca test edin.'
         $script:pending=$false
     } elseif($script:pending){
         $status.Text=T 'Waiting for phone' 'Telefon bekleniyor';$status.Foreground=[Windows.Media.Brushes]::DarkOrange
@@ -307,13 +379,14 @@ function Update-State {
         $hint.Text=T 'Start sharing on the phone, join its Wi-Fi network and click Connect.' 'Telefonda paylaşımı başlatın, Wi-Fi ağına katılın ve Bağlan''a tıklayın.'
         if($script:lastError){$hint.Text=Recovery-Message $script:lastError}
     }
+    $sessionTotal=if($SmokeTest){''}else{Update-Telemetry $active}
     $savedPending=$false;$applied=Applied-Session
     if($active -and $applied){$savedPending=(Fingerprint $applied) -ne (Fingerprint $script:settings)}
     $settingsNotice.Text=if($savedPending){T 'Saved changes are pending. Disconnect and reconnect to apply them; the running session keeps its previous settings.' 'Kaydedilen değişiklikler bekliyor. Uygulamak için bağlantıyı kesip yeniden bağlanın; çalışan oturum önceki ayarlarını korur.'}else{T 'Save stages changes for the next connection. While connecting, settings are locked. Running routing is never restarted by saving.' 'Kaydet, değişiklikleri sonraki bağlantı için hazırlar. Bağlanırken ayarlar kilitlenir. Kaydetmek çalışan yönlendirmeyi yeniden başlatmaz.'}
     $action.Content=if($active){T 'Disconnect' 'Bağlantıyı kes'}elseif($script:pending){T 'Cancel connection' 'Bağlantıyı iptal et'}else{T 'Connect' 'Bağlan'};if($script:popupAction){$script:popupAction.Content=$action.Content}
     $network.IsEnabled=-not($active -or $script:pending)
     $detectWifi.IsEnabled=-not($active -or $script:pending)
-    foreach($field in @($address,$port,$adapter,$dnsBox,$customDoh,$mtuField,$bypassLan,$blockQuic,$ipv6,$paste,$save,$discard)){$field.IsEnabled=-not $script:pending}
+    foreach($field in @($address,$port,$adapter,$dnsBox,$customDoh,$mtuField,$dataSaver,$bypassLan,$blockQuic,$bypassAppsField,$ipv6,$paste,$save,$discard)){$field.IsEnabled=-not $script:pending}
     $check.IsEnabled=$active -and -not $script:healthJob
     $health.Text=switch($script:healthCode){
         'PASS' {T "HTTPS check passed at $($script:healthAt). This verifies one endpoint, not every application." "HTTPS kontrolü $($script:healthAt) saatinde başarılı oldu. Bu, her uygulamayı değil, tek uç noktayı doğrular."}
@@ -323,7 +396,8 @@ function Update-State {
     }
     $diagText="AkisLink $(Get-SplitWireVersion)`r`n"+
         (T 'Engine running: ' 'Motor çalışıyor: ')+$active+"`r`n"+
-        (T 'DNS preset: ' 'DNS ön ayarı: ')+$script:settings.dnsPreset+" (MTU=$($script:settings.mtu), LAN bypass=$($script:settings.bypassLan), Block QUIC=$($script:settings.blockQuic))`r`n"+
+        (T 'DNS preset: ' 'DNS ön ayarı: ')+$script:settings.dnsPreset+" (MTU=$($script:settings.mtu), DataSaver=$($script:settings.dataSaver), LAN bypass=$($script:settings.bypassLan), Block QUIC=$($script:settings.blockQuic))`r`n"+
+        (T 'Bypassed apps: ' 'Tünel dışı uygulamalar: ')+$(if($script:settings.bypassApps){$script:settings.bypassApps}else{'none'})+"`r`n"+
         (T 'Internet check: ' 'İnternet kontrolü: ')+$script:healthCode+"`r`n"+
         (T 'Last error code: ' 'Son hata kodu: ')+$script:lastError+" $stateCode`r`n"+
         (T 'Pending saved settings: ' 'Bekleyen kayıtlı ayarlar: ')+$savedPending+"`r`n"+
@@ -333,7 +407,8 @@ function Update-State {
         $diagnostics.Text=$diagText
         $script:lastDiagnostics=$diagText
     }
-    $tray.Text='AkisLink - '+$(if($active){T 'Routing ready' 'Yönlendirme hazır'}else{T 'Disconnected' 'Bağlantı kesildi'})
+    $trayStatus=if($active){if($sessionTotal){(T 'Routing ready' 'Yönlendirme hazır')+" ($sessionTotal)"}else{T 'Routing ready' 'Yönlendirme hazır'}}else{T 'Disconnected' 'Bağlantı kesildi'}
+    $tray.Text=('AkisLink - '+$trayStatus).Substring(0,[Math]::Min(63,('AkisLink - '+$trayStatus).Length))
 }
 On-Click $langEn {$script:settings.language='en';$validation.Text='';Save-Settings;Refresh-UI}
 On-Click $langTr {$script:settings.language='tr';$validation.Text='';Save-Settings;Refresh-UI}
@@ -386,14 +461,23 @@ On-Click $save {
             $customDoh.Focus()|Out-Null;return
         }
     }
+    $normalizedApps=''
+    try { $normalizedApps = Validate-BypassApps $bypassAppsField.Text }
+    catch {
+        $validation.Text=T 'Enter valid process file names separated by commas (e.g. steam.exe), without folder paths.' 'Klasör yolu olmadan virgülle ayrılmış geçerli işlem dosya adları girin (örn. steam.exe).'
+        $bypassAppsField.Focus()|Out-Null;return
+    }
+    $bypassAppsField.Text=$normalizedApps
     $script:settings.phoneAddress=$address.Text.Trim()
     $script:settings.port=$parsedPort
     $script:settings.interfaceAlias=$adapterVal
     $script:settings.dnsPreset=$selectedDns
     $script:settings.customDohUrl=$dohVal
     $script:settings.mtu=$parsedMtu
+    $script:settings.dataSaver=[bool]$dataSaver.IsChecked
     $script:settings.bypassLan=[bool]$bypassLan.IsChecked
     $script:settings.blockQuic=[bool]$blockQuic.IsChecked
+    $script:settings.bypassApps=$normalizedApps
     $script:settings.ipv6=[bool]$ipv6.IsChecked
     if(-not $script:active){$script:settings.ssid=$network.Text.Trim()}
     Save-Settings;$validation.Text=T 'Saved. These values apply on the next connection.' 'Kaydedildi. Bu değerler sonraki bağlantıda uygulanır.';Update-State
@@ -407,8 +491,10 @@ On-Click $discard {
     $customDoh.Text=[string]$script:settings.customDohUrl
     Update-CustomDohVisibility
     $mtuField.Text=[string][int]$script:settings.mtu
+    $dataSaver.IsChecked=[bool]$script:settings.dataSaver
     $bypassLan.IsChecked=[bool]$script:settings.bypassLan
     $blockQuic.IsChecked=[bool]$script:settings.blockQuic
+    $bypassAppsField.Text=[string]$script:settings.bypassApps
     $ipv6.IsChecked=[bool]$script:settings.ipv6
     $validation.Text=''
 }
@@ -429,6 +515,7 @@ On-Click $check {
     };Update-State
 }
 On-Click $report {[Windows.Forms.Clipboard]::SetText($diagnostics.Text);$validation.Text=T 'Report copied. Nothing was uploaded.' 'Rapor kopyalandı. Hiçbir şey yüklenmedi.'}
+On-Click $copyProxy {$proxyUri="socks5://$($script:settings.phoneAddress):$($script:settings.port)";[Windows.Forms.Clipboard]::SetText($proxyUri);$validation.Text=(T 'Copied SOCKS5 proxy for other devices: ' 'Diğer cihazlar için SOCKS5 proxy kopyalandı: ')+$proxyUri}
 On-Click $logs {$path=Join-Path $runtime 'desktop-client.log';if(Test-Path -LiteralPath $path){Start-Process notepad.exe -ArgumentList ('"'+$path+'"')}}
 
 On-Click $action {if($script:active -or $script:pending){Stop-Connection}else{Start-Connection}}
@@ -487,6 +574,9 @@ if($SmokeTest){
     function Click($button){$button.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))}
     function Snapshot($window,$name){$window.UpdateLayout();$bitmap=[Windows.Media.Imaging.RenderTargetBitmap]::new([int]$window.ActualWidth,[int]$window.ActualHeight,96,96,[Windows.Media.PixelFormats]::Pbgra32);$bitmap.Render($window);$encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new();$encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap));$file=[IO.File]::Create((Join-Path $runtime $name));try{$encoder.Save($file)}finally{$file.Dispose()}}
     $null=[SplitWireNative.ClientIdentity]::GetWifiInterfaces()
+    $closedTel=[SplitWireNative.ClientIdentity]::FetchTelemetry(0,'')
+    if($closedTel.Available){throw 'FetchTelemetry should return Available=false on port 0.'}
+    if((Format-ByteSize 1048576) -notmatch '1[.,]0 MB'){throw 'Format-ByteSize MB formatting failed.'}
     $script:forcedState='IDLE';Save-Settings
     foreach($language in @('tr','en','tr','en')){
         if($language -eq 'tr'){Click $langTr}else{Click $langEn}
@@ -497,11 +587,12 @@ if($SmokeTest){
     Show-Page 1;$advancedToggle.IsChecked=$true;$address.Text='invalid';Click $save;if(-not $validation.Text){throw 'IPv4 validation missing.'};Click $discard
     $port.Text='abc';Click $save;if(-not $validation.Text){throw 'Port validation missing.'};Click $discard
     $mtuField.Text='999';Click $save;if(-not $validation.Text){throw 'MTU validation missing.'};Click $discard
+    $bypassAppsField.Text='..\bad.exe';Click $save;if(-not $validation.Text){throw 'BypassApps path validation missing.'};Click $discard
     $dnsBox.SelectedIndex=5;$customDoh.Text='http://insecure.example/dns-query';Click $save;if(-not $validation.Text){throw 'Custom DoH HTTPS validation missing.'}
-    $customDoh.Text='https://dns.google/dns-query';$mtuField.Text='1360';$bypassLan.IsChecked=$true;$blockQuic.IsChecked=$true;Click $save
+    $customDoh.Text='https://dns.google/dns-query';$mtuField.Text='1360';$dataSaver.IsChecked=$true;$bypassLan.IsChecked=$true;$blockQuic.IsChecked=$true;$bypassAppsField.Text='steam, OneDrive.exe';Click $save
     $storedAdv=Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8|ConvertFrom-Json
-    if($storedAdv.dnsPreset -ne 'custom' -or $storedAdv.mtu -ne 1360 -or -not $storedAdv.blockQuic -or -not $storedAdv.bypassLan){throw 'Advanced DNS/MTU/LAN/QUIC settings did not persist.'}
-    $dnsBox.SelectedIndex=0;$customDoh.Text='';$mtuField.Text='1400';$blockQuic.IsChecked=$false;Click $save;$validation.Text=''
+    if($storedAdv.dnsPreset -ne 'custom' -or $storedAdv.mtu -ne 1360 -or -not $storedAdv.blockQuic -or -not $storedAdv.bypassLan -or -not $storedAdv.dataSaver -or $storedAdv.bypassApps -ne 'steam.exe, OneDrive.exe'){throw 'Advanced DNS/MTU/DataSaver/BypassApps settings did not persist.'}
+    $dnsBox.SelectedIndex=0;$customDoh.Text='';$mtuField.Text='1400';$blockQuic.IsChecked=$false;$bypassAppsField.Text='';Click $save;$validation.Text=''
     foreach($theme in @('dark','light')){foreach($language in @('en','tr')){
         $script:settings.theme=$theme;$script:settings.language=$language;Refresh-UI
         for($index=0;$index -lt 4;$index++){Show-Page $index;Pump;Snapshot $form "akislink-$theme-$language-$index.png"}
@@ -519,5 +610,5 @@ if($SmokeTest){
     $script:forcedState='IDLE';$script:settings.language='en';$script:settings.theme='dark';Refresh-UI;Show-Page 0;Pump;Snapshot $form 'akislink-desktop.png'
     $script:popup.Show();Pump;Snapshot $script:popup 'akislink-tray.png';$script:popup.Hide()
     if($RoutingTest -or $HealthTest){throw 'Use the separate network probes for routing verification.'}
-    $form.Close();Write-Output 'PASS: real language clicks save existing settings, draft preservation, inline IPv4/port/MTU/DoH validation, DNS/LAN/QUIC persistence, native WLAN API, three connection/tray states, pending lock and 16 EN/TR/theme page renders. No routing changes.'
+    $form.Close();Write-Output 'PASS: language save, drafts, IPv4/port/MTU/DoH/BypassApps validation, DataSaver/split-tunnel persistence, WLAN/telemetry API, tray/window states, pending lock and 18 EN/TR/theme renders.'
 }else{$timer.Start();$form.ShowDialog()|Out-Null}

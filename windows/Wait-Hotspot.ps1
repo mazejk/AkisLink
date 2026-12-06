@@ -33,7 +33,8 @@ try {
         -PhoneAddress ([string]$saved.phoneAddress) -Port ([int]$saved.port) `
         -InterfaceAlias ([string]$saved.interfaceAlias) -EnableIPv6:([bool]$saved.ipv6) `
         -DnsPreset ([string]$saved.dnsPreset) -CustomDohUrl ([string]$saved.customDohUrl) `
-        -Mtu ([int]$saved.mtu) -BypassLan:([bool]$saved.bypassLan) -BlockQuic:([bool]$saved.blockQuic) *> $log
+        -Mtu ([int]$saved.mtu) -BypassLan:([bool]$saved.bypassLan) -BlockQuic:([bool]$saved.blockQuic) `
+        -DataSaver:([bool]$saved.dataSaver) -BypassApps ([string]$saved.bypassApps) *> $log
 } catch {
     $_ | Out-String | Add-Content -LiteralPath $log
 }

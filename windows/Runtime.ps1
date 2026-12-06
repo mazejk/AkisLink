@@ -22,13 +22,15 @@ function Get-AkisLinkSavedSettings {
         ssid = 'DIRECT-AL-AkisLink'
         phoneAddress = '192.168.49.1'
         port = 1080
-        interfaceAlias = ''
+        interfaceAlias = 'Auto'
         ipv6 = $false
         dnsPreset = 'cloudflare'
         customDohUrl = ''
         mtu = 1400
         bypassLan = $true
         blockQuic = $false
+        dataSaver = $true
+        bypassApps = ''
     }
     if (Test-Path -LiteralPath $settingsPath) {
         try {

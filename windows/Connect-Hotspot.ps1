@@ -9,6 +9,8 @@ param(
     [ValidateRange(1280,1500)][int]$Mtu = 1400,
     [switch]$BypassLan,
     [switch]$BlockQuic,
+    [switch]$DataSaver,
+    [string]$BypassApps = '',
     [switch]$EnableIPv6,
     [switch]$CheckOnly
 )
@@ -28,7 +30,6 @@ function Resolve-WifiAdapter([string]$PreferredAlias, [string]$TargetSsid) {
         if ($exact) { return $exact }
     }
 
-    # Prefer the Wi-Fi adapter already connected to the target hotspot SSID.
     if ($TargetSsid) {
         foreach ($w in $wlanList) {
             if ($w.IsConnected -and $w.Ssid -eq $TargetSsid) {
@@ -38,7 +39,6 @@ function Resolve-WifiAdapter([string]$PreferredAlias, [string]$TargetSsid) {
         }
     }
 
-    # Next, prefer any active Wi-Fi adapter reported by WLAN API.
     foreach ($w in $wlanList) {
         $matched = $adapters | Where-Object { [Guid]::Parse($_.InterfaceGuid) -eq $w.InterfaceGuid } | Select-Object -First 1
         if ($matched -and $matched.Status -eq 'Up') { return $matched }
@@ -48,10 +48,29 @@ function Resolve-WifiAdapter([string]$PreferredAlias, [string]$TargetSsid) {
         if ($matched) { return $matched }
     }
 
-    # Last fallback for check-only / headless environments without WLAN service.
     $fallback = $adapters | Where-Object { $_.Name -eq 'Wi-Fi' -or $_.InterfaceDescription -match 'Wi-Fi|Wireless|WLAN' } | Select-Object -First 1
     if ($fallback) { return $fallback }
     return $null
+}
+
+function Parse-BypassAppList([string]$Raw) {
+    $result = [Collections.Generic.List[string]]::new()
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return @() }
+    $seen = @{}
+    foreach ($part in ($Raw -split '[,;\r\n]+')) {
+        $item = $part.Trim()
+        if ([string]::IsNullOrWhiteSpace($item)) { continue }
+        if ($item -match '[\\/:*?"<>|]' -or $item -match '^\.\.' -or $item -notmatch '^[A-Za-z0-9._ -]{1,80}$') {
+            throw "Invalid process name in BypassApps: $item"
+        }
+        if ($item -notmatch '\.[A-Za-z0-9]{1,8}$') { $item = "$item.exe" }
+        $key = $item.ToLowerInvariant()
+        if (-not $seen.ContainsKey($key)) {
+            $seen[$key] = $true
+            $result.Add($item)
+        }
+    }
+    return @($result)
 }
 
 function Build-DnsServers([string]$Preset, [string]$CustomUrl) {
@@ -118,6 +137,19 @@ function Build-DnsServers([string]$Preset, [string]$CustomUrl) {
     }
 }
 
+function New-LoopbackApiCredentials {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $apiPort = ([Net.IPEndPoint]$listener.LocalEndpoint).Port
+    $listener.Stop()
+    $bytes = New-Object byte[] 16
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($bytes)
+    $rng.Dispose()
+    $secret = ([BitConverter]::ToString($bytes)).Replace('-', '').ToLowerInvariant()
+    return @{ port = $apiPort; secret = $secret }
+}
+
 $sessionMutex = $null
 $sessionLocked = $false
 if (-not $CheckOnly) {
@@ -141,6 +173,7 @@ if (-not [Net.IPAddress]::TryParse($PhoneAddress, [ref]$parsedAddress) -or
 }
 if (-not (Test-Path -LiteralPath $binary)) { throw 'Missing windows/bin/sing-box.exe.' }
 
+$cleanBypassApps = @(Parse-BypassAppList $BypassApps)
 $resolvedAdapter = Resolve-WifiAdapter $InterfaceAlias $ExpectedSsid
 $effectiveAlias = if ($resolvedAdapter) { $resolvedAdapter.Name } elseif (-not [string]::IsNullOrWhiteSpace($InterfaceAlias) -and $InterfaceAlias -ne 'Auto') { $InterfaceAlias } else { 'Wi-Fi' }
 $effectiveGuid = if ($resolvedAdapter) { [Guid]::Parse($resolvedAdapter.InterfaceGuid) } else { [Guid]::Empty }
@@ -149,6 +182,7 @@ New-Item -ItemType Directory -Path $runtime -Force | Out-Null
 $configPath = Join-Path $runtime 'hotspot.json'
 $stopRequest = Join-Path $runtime 'stop-request'
 $clientPidPath = Join-Path $runtime 'client.pid'
+$apiSessionPath = Join-Path $runtime 'api-session.json'
 
 $excludeAddresses = [Collections.Generic.List[string]]::new()
 $excludeAddresses.Add("$PhoneAddress/32")
@@ -158,13 +192,39 @@ if ($BypassLan) {
     $excludeAddresses.Add('169.254.0.0/16')
 }
 
+$outbounds = [Collections.Generic.List[object]]::new()
+$outbounds.Add(@{
+    type='socks'; tag='phone'; server=$PhoneAddress; server_port=$Port
+    version='5'; bind_interface=$effectiveAlias
+})
+if ($cleanBypassApps.Count -gt 0) {
+    $outbounds.Add(@{ type='direct'; tag='direct' })
+}
+
 $routeRules = [Collections.Generic.List[object]]::new()
 $routeRules.Add(@{ action = 'sniff' })
 $routeRules.Add(@{ protocol = 'dns'; action = 'hijack-dns' })
 if ($BlockQuic) {
     $routeRules.Add(@{ protocol = 'quic'; action = 'reject' })
 }
+if ($DataSaver) {
+    $routeRules.Add(@{
+        process_name = @(
+            'UsoClient.exe', 'MoUsoCoreWorker.exe', 'TiWorker.exe',
+            'TrustedInstaller.exe', 'wuauclt.exe', 'OneDrive.exe',
+            'OneDriveStandaloneUpdater.exe', 'MicrosoftEdgeUpdate.exe', 'GoogleUpdate.exe'
+        )
+        action = 'reject'
+    })
+}
+if ($cleanBypassApps.Count -gt 0) {
+    $routeRules.Add(@{
+        process_name = @($cleanBypassApps)
+        outbound = 'direct'
+    })
+}
 
+$apiCreds = New-LoopbackApiCredentials
 $dnsServers = Build-DnsServers $DnsPreset $CustomDohUrl
 $config = [ordered]@{
     log = @{ level = 'warn'; timestamp = $true }
@@ -179,13 +239,16 @@ $config = [ordered]@{
         mtu=$Mtu; auto_route=$true; strict_route=$true; stack='mixed'
         route_exclude_address=@($excludeAddresses)
     })
-    outbounds = @(@{
-        type='socks'; tag='phone'; server=$PhoneAddress; server_port=$Port
-        version='5'; bind_interface=$effectiveAlias
-    })
+    outbounds = @($outbounds)
     route = @{
         rules=@($routeRules)
         final='phone'; auto_detect_interface=$true
+    }
+    experimental = @{
+        clash_api = @{
+            external_controller = "127.0.0.1:$($apiCreds.port)"
+            secret = $apiCreds.secret
+        }
     }
 }
 # Windows PowerShell 5.1's utf8 adds a BOM, which sing-box rejects as JSON.
@@ -212,7 +275,6 @@ function Get-HotspotLinkState {
         if ($match.Ssid -eq $ExpectedSsid) { return 'CONNECTED' }
         return 'DIFFERENT_SSID'
     }
-    # Fallback to netsh only if WLAN API returned nothing.
     $wlan = & netsh wlan show interfaces
     if ($wlan | Select-String ('^\s*SSID\s*:\s*' + [regex]::Escape($ExpectedSsid) + '\s*$')) { return 'CONNECTED' }
     if ($wlan | Select-String '^\s*SSID\s*:\s*\S+') { return 'DIFFERENT_SSID' }
@@ -236,23 +298,27 @@ try {
         -RedirectStandardOutput (Join-Path $runtime 'client.log') `
         -RedirectStandardError (Join-Path $runtime 'client-error.log')
     $null = $client.Handle
-    if (-not $client.HasExited) { $client.Id | Set-Content -LiteralPath $clientPidPath -Encoding ascii }
+    if (-not $client.HasExited) {
+        $client.Id | Set-Content -LiteralPath $clientPidPath -Encoding ascii
+        $apiSession = @{ port = $apiCreds.port; secret = $apiCreds.secret; pid = $client.Id; startedUtc = [DateTime]::UtcNow.ToString('o') }
+        [IO.File]::WriteAllText($apiSessionPath, ($apiSession | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    }
     $applied = @{
         ssid=$ExpectedSsid; phoneAddress=$PhoneAddress; port=$Port
         interfaceAlias=$InterfaceAlias; resolvedInterface=$effectiveAlias
         ipv6=[bool]$EnableIPv6; dnsPreset=$DnsPreset; customDohUrl=$CustomDohUrl
         mtu=$Mtu; bypassLan=[bool]$BypassLan; blockQuic=[bool]$BlockQuic
+        dataSaver=[bool]$DataSaver; bypassApps=($cleanBypassApps -join ', ')
     }
     [IO.File]::WriteAllText((Join-Path $runtime 'applied-settings.json'),($applied | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
     Set-ClientState 'ROUTING_READY'
-    Write-Output "Routing application TCP and UDP through your phone ($effectiveAlias -> $PhoneAddress`:$Port, DNS=$DnsPreset, MTU=$Mtu). Press Ctrl+C to stop."
+    Write-Output "Routing application TCP and UDP through your phone ($effectiveAlias -> $PhoneAddress`:$Port, DNS=$DnsPreset, MTU=$Mtu, DataSaver=$DataSaver). Press Ctrl+C to stop."
     $disconnectStreak = 0
     while (-not $client.HasExited) {
         Start-Sleep -Seconds 2
         if (Test-Path -LiteralPath $stopRequest) { break }
         $linkState = Get-HotspotLinkState
         if ($linkState -eq 'DIFFERENT_SSID') {
-            # Immediately disconnect so phone routing never leaks onto campus/other Wi-Fi (e.g. GSBWIFI/eduroam).
             Write-Output 'Wi-Fi switched to another network. Stopping routing immediately.'
             break
         } elseif ($linkState -eq 'DISCONNECTED') {
@@ -278,6 +344,7 @@ try {
         (Get-Content -LiteralPath $clientPidPath -Raw).Trim() -eq "$($client.Id)") {
         Remove-Item -LiteralPath $clientPidPath
     }
+    Remove-Item -LiteralPath $apiSessionPath -ErrorAction SilentlyContinue
     Write-Output 'Phone routing stopped. No adapter DNS or system proxy was rewritten by this script.'
     if ($engineFailed) { Set-ClientState 'FAILED' 'ENGINE_EXIT' } else { Set-ClientState 'STOPPED' }
 }
