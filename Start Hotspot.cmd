@@ -1,2 +1,2 @@
 @echo off
-call "%~dp0SplitWire.cmd"
+call "%~dp0AkisLink.cmd"

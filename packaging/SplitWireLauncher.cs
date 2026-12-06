@@ -13,16 +13,13 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("AkisLink phone-to-PC connection client")]
 [assembly: AssemblyCompany("AkisLink")]
 [assembly: AssemblyProduct("AkisLink")]
-[assembly: AssemblyVersion("2.0.0.13")]
-[assembly: AssemblyFileVersion("2.0.0.13")]
-[assembly: AssemblyInformationalVersion("2.0.0-preview.2")]
 
 internal sealed class PayloadManifest {
     public string version { get; set; }
     public Dictionary<string, string> files { get; set; }
 }
 internal static class Program {
-    private const string Version = "2.0.0-preview.2";
+    private static readonly string Version = BuildVersion.Version;
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     private static string ReportPath;
     private static bool Smoke;

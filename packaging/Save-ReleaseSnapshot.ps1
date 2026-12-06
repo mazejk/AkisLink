@@ -1,7 +1,14 @@
-param([string]$Version='2.0.0-preview.2')
+param(
+    [string]$Version,
+    [string]$VendorSourcePath
+)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
 $taskWorkspace=Split-Path $PSScriptRoot
+$meta=Get-Content -LiteralPath (Join-Path $taskWorkspace 'version.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+if(-not $Version){$Version=[string]$meta.version}
+$singBoxVersion=[string]$meta.singBoxVersion
+$singBoxRevision=[string]$meta.singBoxRevision
 $release=Join-Path $taskWorkspace ('releases/'+$Version)
 foreach($name in @("AkisLink-$Version.apk","AkisLink-$Version-windows-x64.exe",'android-signer.pem','windows-payload-manifest.json')){if(-not(Test-Path -LiteralPath (Join-Path $release $name))){throw ('Required release file missing: '+$name)}}
 $sourceArchive=Join-Path $release 'Source.zip'
@@ -9,9 +16,21 @@ if(Test-Path -LiteralPath $sourceArchive){throw 'Snapshot already exists. Use a 
 Copy-Item (Join-Path $PSScriptRoot 'RELEASE-README.md') (Join-Path $release 'README.md')
 Copy-Item (Join-Path $PSScriptRoot 'RELEASE-NOTES.md') $release
 Copy-Item (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.md') $release
-$vendorSource=Join-Path $taskWorkspace 'releases/2.0.0-preview.1/sing-box-1.14.2-source.zip'
-if(-not(Test-Path -LiteralPath $vendorSource)){throw 'Matching sing-box source archive required.'}
-Copy-Item $vendorSource $release
+$vendorName="sing-box-$singBoxVersion-source.zip"
+$vendorSource=$VendorSourcePath
+if(-not $vendorSource){
+    $searchRoots=@((Join-Path $taskWorkspace 'releases'), (Join-Path $taskWorkspace '.tools'))
+    foreach($root in $searchRoots){
+        if(Test-Path -LiteralPath $root){
+            $found=Get-ChildItem -LiteralPath $root -Recurse -Filter $vendorName -ErrorAction SilentlyContinue | Select-Object -First 1
+            if($found){$vendorSource=$found.FullName; break}
+        }
+    }
+}
+if(-not $vendorSource -or -not(Test-Path -LiteralPath $vendorSource)){throw "Matching sing-box source archive ($vendorName) required. Pass -VendorSourcePath."}
+if([IO.Path]::GetFullPath($vendorSource) -ne [IO.Path]::GetFullPath((Join-Path $release $vendorName))){
+    Copy-Item $vendorSource (Join-Path $release $vendorName)
+}
 $sourceFiles=[Collections.Generic.List[string]]::new()
 $queue=[Collections.Generic.Queue[string]]::new()
 foreach($folder in @('android','windows','tools','assets','packaging')){$queue.Enqueue((Join-Path $taskWorkspace $folder))}
@@ -28,13 +47,19 @@ while($queue.Count){
         }
     }
 }
-foreach($file in Get-ChildItem -LiteralPath $taskWorkspace -File){if($file.Extension -eq '.cmd' -or $file.Name -in @('README.md','.gitignore')){$sourceFiles.Add($file.FullName)}}
+foreach($file in Get-ChildItem -LiteralPath $taskWorkspace -File){if($file.Extension -eq '.cmd' -or $file.Name -in @('README.md','.gitignore','version.json','LICENSE','BUILDING.md','RELEASE-NOTES.md','THIRD-PARTY-NOTICES.md','VERIFICATION.md')){$sourceFiles.Add($file.FullName)}}
 $stream=[IO.File]::Open($sourceArchive,[IO.FileMode]::CreateNew)
 $zip=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create,$false)
 try{
     foreach($file in $sourceFiles){$relative=$file.Substring($taskWorkspace.Length+1).Replace('\','/');[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$file,$relative,[IO.Compression.CompressionLevel]::Optimal)|Out-Null}
 }finally{$zip.Dispose();$stream.Dispose()}
-$metadata=@{name='AkisLink';version=$Version;createdUtc=[DateTime]::UtcNow.ToString('o');channel='preview';android=@{package='app.akislink.hotspot.release';versionCode=13;abi='arm64-v8a';minimumSdk=29;signerSha256='2831b2c36f6c393e0e7c1228a0ef31e5474457ed8ea0bba1150024a4251d0b18'};windows=@{architecture='x64';gui='WPF / Windows PowerShell 5.1';engine='sing-box 1.14.2';engineRevision='af6e64c3b69e6132ebaee0e1a3d24e93903f6709';authenticodeSigned=$false};defaultPreset='Default (DPI bypass off)';sourceFileCount=$sourceFiles.Count;unverified=@('latest release on phone','carrier accounting','sustained stability','games and voice','GSBWIFI and eduroam','general IPv6')}
+$certPem=Get-Content -LiteralPath (Join-Path $release 'android-signer.pem') -Raw -Encoding ASCII
+$certBase64=($certPem -replace '-----BEGIN CERTIFICATE-----','' -replace '-----END CERTIFICATE-----','' -replace '\s','')
+$certBytes=[Convert]::FromBase64String($certBase64)
+$sha=[Security.Cryptography.SHA256]::Create()
+$signerSha=([BitConverter]::ToString($sha.ComputeHash($certBytes))).Replace('-','').ToLowerInvariant()
+$sha.Dispose()
+$metadata=@{name='AkisLink';version=$Version;createdUtc=[DateTime]::UtcNow.ToString('o');channel=[string]$meta.channel;android=@{package='app.akislink.hotspot.release';versionCode=[int]$meta.versionCode;abi='arm64-v8a';minimumSdk=29;signerSha256=$signerSha};windows=@{architecture='x64';gui='WPF / Windows PowerShell 5.1';engine="sing-box $singBoxVersion";engineRevision=$singBoxRevision;authenticodeSigned=$false};defaultPreset='Default (DPI bypass off)';sourceFileCount=$sourceFiles.Count;unverified=@('latest release on phone','carrier accounting','sustained stability','games and voice','GSBWIFI and eduroam','general IPv6')}
 [IO.File]::WriteAllText((Join-Path $release 'release.json'),($metadata|ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
 $hashLines=Get-ChildItem -LiteralPath $release -File|Sort-Object Name|ForEach-Object{(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+$_.Name}
 [IO.File]::WriteAllLines((Join-Path $release 'SHA256SUMS.txt'),[string[]]$hashLines,[Text.UTF8Encoding]::new($false))

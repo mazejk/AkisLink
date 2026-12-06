@@ -1,0 +1,8 @@
+{
+  "version": "2.0.0-preview.3",
+  "versionCode": 14,
+  "assemblyVersion": "2.0.0.14",
+  "channel": "preview",
+  "singBoxVersion": "1.14.2",
+  "singBoxRevision": "af6e64c3b69e6132ebaee0e1a3d24e93903f6709"
+}
