@@ -83,7 +83,8 @@ public sealed class RoutingController : IDisposable
 
     private async Task RunSessionAsync(AppSettings settings, CancellationToken ct)
     {
-        bool isUsb = string.Equals(settings.ConnectionMode, "usb", StringComparison.OrdinalIgnoreCase);
+        bool isUsbAdb = string.Equals(settings.ConnectionMode, "usb", StringComparison.OrdinalIgnoreCase);
+        bool isUsbRndis = string.Equals(settings.ConnectionMode, "usb_rndis", StringComparison.OrdinalIgnoreCase);
         string? singBoxPath = FindSingBoxPath();
         if (singBoxPath == null)
         {
@@ -99,11 +100,12 @@ public sealed class RoutingController : IDisposable
         string? adbPath = null;
         bool adbForwarded = false;
         string resolvedAdapter = "Wi-Fi";
+        string? serverOverride = null;
         Guid adapterGuid = Guid.Empty;
 
         try
         {
-            if (isUsb)
+            if (isUsbAdb)
             {
                 adbPath = AdbHelper.ResolveExecutable(settings.AdbPath, _baseDirectory);
                 if (adbPath == null)
@@ -129,6 +131,23 @@ public sealed class RoutingController : IDisposable
                     return;
                 }
                 adbForwarded = true;
+            }
+            else if (isUsbRndis)
+            {
+                UpdateStatus("WAIT_USB", "", 0, 0, "", "", settings.ConnectionFingerprint());
+                DateTime deadline = DateTime.UtcNow.AddMinutes(10);
+                UsbRndisAdapter? rndis;
+                while ((rndis = UsbNetworkNative.FindActiveUsbRndisAdapter()) == null)
+                {
+                    if (DateTime.UtcNow >= deadline)
+                    {
+                        UpdateStatus("FAILED", "USB_RNDIS_MISSING");
+                        return;
+                    }
+                    await Task.Delay(2000, ct).ConfigureAwait(false);
+                }
+                resolvedAdapter = rndis.AdapterName;
+                serverOverride = rndis.PhoneGatewayIpv4;
             }
             else
             {
@@ -156,7 +175,7 @@ public sealed class RoutingController : IDisposable
                 await Task.Delay(2500, ct).ConfigureAwait(false);
             }
 
-            string targetServer = isUsb ? "127.0.0.1" : settings.PhoneAddress.Trim();
+            string targetServer = isUsbAdb ? "127.0.0.1" : (serverOverride ?? settings.PhoneAddress.Trim());
             string? probeError = await ProbeSocks5Async(targetServer, settings.Port, ct).ConfigureAwait(false);
             if (probeError != null)
             {
@@ -164,7 +183,7 @@ public sealed class RoutingController : IDisposable
                 return;
             }
 
-            var built = SingBoxConfigBuilder.Build(settings, resolvedAdapter);
+            var built = SingBoxConfigBuilder.Build(settings, resolvedAdapter, serverOverride: serverOverride);
             string configPath = Path.Combine(_runtimeDirectory, "hotspot.json");
             ProcessNative.SaveTextAtomic(configPath, built.Json);
 
@@ -201,10 +220,20 @@ public sealed class RoutingController : IDisposable
                 await Task.Delay(2000, ct).ConfigureAwait(false);
                 if (proc.HasExited) break;
 
-                if (isUsb)
+                if (isUsbAdb)
                 {
                     bool usbUp = adbPath != null && await AdbHelper.IsDeviceReadyAsync(adbPath, ct).ConfigureAwait(false);
                     if (!usbUp)
+                    {
+                        disconnectStreak++;
+                        if (disconnectStreak >= 3) break;
+                    }
+                    else disconnectStreak = 0;
+                }
+                else if (isUsbRndis)
+                {
+                    bool rndisUp = UsbNetworkNative.IsAdapterStillUp(resolvedAdapter);
+                    if (!rndisUp)
                     {
                         disconnectStreak++;
                         if (disconnectStreak >= 3) break;

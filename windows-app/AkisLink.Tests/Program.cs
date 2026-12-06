@@ -21,6 +21,7 @@ internal static class Program
         Run("SingBoxConfigBuilder Wi-Fi + DataSaver + BypassApps + Custom Hostname DoH", TestSingBoxWifiConfig);
         Run("SingBoxConfigBuilder USB udp_over_tcp v2 + Custom IP DoH + IPv6 + QUIC", TestSingBoxUsbConfig);
         Run("SingBoxConfigBuilder SplitWire include-only mode + BlockAds + gVisor + NAT tuning", TestSingBoxSplitWireAndPerf);
+        Run("SingBoxConfigBuilder USB Direct (No ADB / RNDIS) + UsbNetworkNative matcher", TestUsbRndisMode);
         Run("WlanNative WPA2 profile XML builder & escaping", TestWlanProfileXml);
         await RunAsync("NetworkDoctor RFC 5389 STUN UDP codec & live loopback probe", TestStunDoctorAsync);
         Run("Localization covers all error codes in EN and TR", TestLocalization);
@@ -217,6 +218,31 @@ internal static class Program
         Assert(rules[3].GetProperty("outbound").GetString() == "phone", "Included apps must route to phone outbound");
     }
 
+    private static void TestUsbRndisMode()
+    {
+        Assert(UsbNetworkNative.IsLikelyUsbTetherDescription("Remote NDIS based Internet Sharing Device", "Ethernet 3"), "Should match Remote NDIS");
+        Assert(UsbNetworkNative.IsLikelyUsbTetherDescription("USB Ethernet/RNDIS Gadget", "Ethernet 4"), "Should match RNDIS Gadget");
+        Assert(UsbNetworkNative.IsLikelyUsbTetherDescription("Android USB NCM Network Adapter", "Ethernet 5"), "Should match Android NCM");
+        Assert(!UsbNetworkNative.IsLikelyUsbTetherDescription("Intel(R) Wi-Fi 6E AX211 160MHz", "Wi-Fi"), "Should exclude Wi-Fi");
+        Assert(!UsbNetworkNative.IsLikelyUsbTetherDescription("Wintun Userspace Tunnel", "AkisLinkHotspot"), "Should exclude AkisLink TUN");
+        Assert(!UsbNetworkNative.IsLikelyUsbTetherDescription("Hyper-V Virtual Ethernet Adapter", "vEthernet"), "Should exclude Hyper-V");
+
+        var settings = new AppSettings
+        {
+            ConnectionMode = "usb_rndis",
+            Port = 1080,
+            Mtu = 1380,
+            BypassLan = true
+        };
+        var built = SingBoxConfigBuilder.Build(settings, "Ethernet 3", fixedApiPort: 16666, fixedApiSecret: "rndissec", serverOverride: "192.168.42.129");
+        using var doc = JsonDocument.Parse(built.Json);
+        var root = doc.RootElement;
+        var phoneOut = root.GetProperty("outbounds")[0];
+        Assert(phoneOut.GetProperty("server").GetString() == "192.168.42.129", "USB RNDIS must target auto-detected phone gateway");
+        Assert(phoneOut.GetProperty("bind_interface").GetString() == "Ethernet 3", "USB RNDIS must bind the USB Ethernet adapter");
+        Assert(!phoneOut.TryGetProperty("udp_over_tcp", out _), "USB RNDIS uses native UDP, not udp_over_tcp");
+    }
+
     private static void TestWlanProfileXml()
     {
         string xml = WlanNative.BuildWpa2ProfileXml("DIRECT-AL-My&Net", "pass<word>&123");
@@ -262,7 +288,7 @@ internal static class Program
     {
         var codes = new[]
         {
-            "CLIENT_ALREADY_RUNNING", "WIFI_TIMEOUT", "ADB_MISSING", "USB_NO_DEVICE",
+            "CLIENT_ALREADY_RUNNING", "WIFI_TIMEOUT", "ADB_MISSING", "USB_NO_DEVICE", "USB_RNDIS_MISSING",
             "PHONE_UNREACHABLE", "PHONE_NOT_READY", "SSID_INVALID", "ENGINE_MISSING",
             "START_DENIED", "ENGINE_EXIT", "DATA_LIMIT", "HTTP_PROXY_UNREACHABLE", "UNKNOWN"
         };

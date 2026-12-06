@@ -68,7 +68,7 @@ public static class SettingsStore
     public static void Normalize(AppSettings s)
     {
         if (s.Language is not ("en" or "tr")) s.Language = "en";
-        if (s.ConnectionMode is not ("wifi" or "usb")) s.ConnectionMode = "wifi";
+        if (s.ConnectionMode is not ("wifi" or "usb" or "usb_rndis")) s.ConnectionMode = "wifi";
         if (s.RoutingMode is not ("tun" or "proxy")) s.RoutingMode = "tun";
         if (s.TunStack is not ("mixed" or "gvisor" or "system")) s.TunStack = "mixed";
         if (s.SplitTunnelMode is not ("exclude" or "include")) s.SplitTunnelMode = "exclude";

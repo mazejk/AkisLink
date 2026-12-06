@@ -69,6 +69,7 @@ public partial class MainWindow : Window
     private bool _proxyModeActive;
     private string _proxyModeHost = "192.168.49.1";
     private string? _proxyModeAdbPath;
+    private string? _proxyModeRndisAdapter;
     private Guid _proxyModeAdapterGuid;
     private int _proxyDisconnectStreak;
     private bool _wasActiveForHistory;
@@ -398,11 +399,9 @@ public partial class MainWindow : Window
 
         HomeHeadline.Text = T("Your phone. Your connection.", "Telefonunuz. Bağlantınız.");
         WifiModeBtn.Content = T("Wi-Fi Hotspot", "Wi-Fi Erişim Noktası");
-        UsbModeBtn.Content = T("USB Cable (TCP + UDP)", "USB Kablo (TCP + UDP)");
+        UsbRndisModeBtn.Content = T("USB Direct (No ADB)", "USB Doğrudan (ADB'siz)");
+        UsbModeBtn.Content = T("USB Cable (ADB)", "USB Kablo (ADB)");
         SsidLabel.Text = T("Phone Wi-Fi network", "Telefon Wi-Fi ağı");
-        UsbNoticeText.Text = T(
-            "USB Cable mode shares full browsing, voice, and gaming over a phone cable while charging (requires USB debugging and adb).",
-            "USB Kablo modu şarj ederken tek kablo üzerinden tam gezinme, ses ve oyun paylaşır (USB hata ayıklama ve adb gerekir).");
         OpenWifiBtn.Content = T("Open Wi-Fi", "Wi-Fi aç");
         JoinWifiBtn.Content = T("Join Wi-Fi…", "Wi-Fi'a katıl…");
         DetectWifiBtn.Content = T("Detect Wi-Fi", "Wi-Fi algıla");
@@ -455,6 +454,7 @@ public partial class MainWindow : Window
         Ipv6Note.Text = T("Requires working cellular IPv6. IPv4 is the tested default.", "Çalışan mobil IPv6 gerekir. Test edilmiş varsayılan IPv4'tür.");
         PasteSetupBtn.Content = T("Paste phone setup", "Telefon kurulumunu yapıştır");
         SaveSettingsBtn.Content = T("Save for next connection", "Sonraki bağlantı için kaydet");
+        GamingPresetBtn.Content = T("Gaming / Low-Latency preset", "Oyun / Düşük Gecikme ön ayarı");
         DiscardSettingsBtn.Content = T("Discard edits", "Düzenlemeleri iptal et");
         DraftFooter.Text = T("Language and theme apply immediately. Draft edits stay intact.", "Dil ve tema hemen uygulanır. Taslak değişiklikler korunur.");
 
@@ -578,7 +578,13 @@ public partial class MainWindow : Window
             {
                 _wasActiveForHistory = true;
                 _trackedSessionStartUtc = _startedUtc ?? DateTime.UtcNow;
-                _trackedSessionMode = (_settings.ConnectionMode == "usb" ? "USB" : "Wi-Fi") + (_proxyModeActive ? " Proxy" : " TUN");
+                string transportLabel = _settings.ConnectionMode switch
+                {
+                    "usb" => "USB ADB",
+                    "usb_rndis" => "USB Direct",
+                    _ => "Wi-Fi"
+                };
+                _trackedSessionMode = transportLabel + (_proxyModeActive ? " Proxy" : " TUN");
                 _trackedSessionBytes = 0;
             }
             else if (!_active && _wasActiveForHistory)
@@ -777,6 +783,10 @@ public partial class MainWindow : Window
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                 detected = await AdbHelper.IsDeviceReadyAsync(adb, cts.Token);
             }
+            else if (_settings.ConnectionMode == "usb_rndis")
+            {
+                detected = UsbNetworkNative.FindActiveUsbRndisAdapter() != null;
+            }
             else
             {
                 string targetSsid = _settings.Ssid;
@@ -832,22 +842,31 @@ public partial class MainWindow : Window
 
     private void UpdateUiState(string sessionTotal = "")
     {
-        bool isUsb = _settings.ConnectionMode == "usb";
+        bool isUsbAdb = _settings.ConnectionMode == "usb";
+        bool isUsbRndis = _settings.ConnectionMode == "usb_rndis";
+        bool isAnyUsb = isUsbAdb || isUsbRndis;
         bool isProxyMode = _settings.RoutingMode == "proxy";
         RoutingBadgeText.Visibility = isProxyMode ? Visibility.Visible : Visibility.Collapsed;
         RoutingBadgeText.Text = T(
             "System Proxy Mode (No Admin needed) • Routes browsers & proxy-aware apps via phone :8080",
             "Sistem Proxy Modu (Yönetici gerekmez) • Tarayıcıları ve proxy destekli uygulamaları telefon :8080 üzerinden yönlendirir");
-        WifiFieldsPanel.Visibility = isUsb ? Visibility.Collapsed : Visibility.Visible;
-        UsbNoticeText.Visibility = isUsb ? Visibility.Visible : Visibility.Collapsed;
-        OpenWifiBtn.Visibility = isUsb ? Visibility.Collapsed : Visibility.Visible;
-        JoinWifiBtn.Visibility = isUsb ? Visibility.Collapsed : Visibility.Visible;
-        DetectWifiBtn.Visibility = isUsb ? Visibility.Collapsed : Visibility.Visible;
+        WifiFieldsPanel.Visibility = isAnyUsb ? Visibility.Collapsed : Visibility.Visible;
+        UsbNoticeText.Visibility = isAnyUsb ? Visibility.Visible : Visibility.Collapsed;
+        UsbNoticeText.Text = isUsbRndis
+            ? T("USB Direct (No ADB): fastest cable mode — turn on Android USB Tethering, tap Start in USB Direct on your phone, and click Connect (zero USB debugging or adb needed).",
+                "USB Doğrudan (ADB'siz): en hızlı kablo modu — Android USB İnternet Paylaşımı'nı açın, telefonda USB Doğrudan'ı başlatın ve Bağlan'a tıklayın (USB hata ayıklama veya adb gerekmez).")
+            : T("USB Cable (ADB) shares full browsing, voice, and gaming over a phone cable while charging (requires USB debugging and adb).",
+                "USB Kablo (ADB) şarj ederken tek kablo üzerinden tam gezinme, ses ve oyun paylaşır (USB hata ayıklama ve adb gerekir).");
+        OpenWifiBtn.Visibility = isAnyUsb ? Visibility.Collapsed : Visibility.Visible;
+        JoinWifiBtn.Visibility = isAnyUsb ? Visibility.Collapsed : Visibility.Visible;
+        DetectWifiBtn.Visibility = isAnyUsb ? Visibility.Collapsed : Visibility.Visible;
 
         var lineBrush = (System.Windows.Media.Brush)Resources["Line"];
-        WifiModeBtn.BorderBrush = !isUsb ? AccentBrush : lineBrush;
-        UsbModeBtn.BorderBrush = isUsb ? AccentBrush : lineBrush;
+        WifiModeBtn.BorderBrush = !isAnyUsb ? AccentBrush : lineBrush;
+        UsbRndisModeBtn.BorderBrush = isUsbRndis ? AccentBrush : lineBrush;
+        UsbModeBtn.BorderBrush = isUsbAdb ? AccentBrush : lineBrush;
         WifiModeBtn.IsEnabled = !(_active || _pending);
+        UsbRndisModeBtn.IsEnabled = !(_active || _pending);
         UsbModeBtn.IsEnabled = !(_active || _pending);
 
         if (_active)
@@ -864,9 +883,11 @@ public partial class MainWindow : Window
         {
             StatusText.Text = T("Waiting for phone", "Telefon bekleniyor");
             StatusText.Foreground = System.Windows.Media.Brushes.DarkOrange;
-            HintText.Text = isUsb
-                ? T("Plug in your phone over USB and start USB Cable sharing in AkisLink on your phone. Cancel stops waiting.", "Telefonu USB ile bağlayın ve telefondaki AkisLink'te USB Kablo paylaşımını başlatın. İptal et, beklemeyi durdurur.")
-                : T("Join the selected hotspot in Windows Wi-Fi. Cancel stops waiting.", "Windows Wi-Fi'dan seçili erişim noktasına katılın. İptal et, beklemeyi durdurur.");
+            HintText.Text = isUsbRndis
+                ? T("Plug in your USB cable, enable Android USB Tethering, and start USB Direct in AkisLink on your phone.", "USB kablosunu takın, Android USB İnternet Paylaşımı'nı açın ve telefondaki AkisLink'te USB Doğrudan'ı başlatın.")
+                : isUsbAdb
+                    ? T("Plug in your phone over USB and start USB ADB sharing in AkisLink on your phone. Cancel stops waiting.", "Telefonu USB ile bağlayın ve telefondaki AkisLink'te USB ADB paylaşımını başlatın. İptal et, beklemeyi durdurur.")
+                    : T("Join the selected hotspot in Windows Wi-Fi. Cancel stops waiting.", "Windows Wi-Fi'dan seçili erişim noktasına katılın. İptal et, beklemeyi durdurur.");
         }
         else
         {
@@ -874,9 +895,11 @@ public partial class MainWindow : Window
             StatusText.Foreground = System.Windows.Media.Brushes.Gray;
             HintText.Text = !string.IsNullOrEmpty(_lastError)
                 ? Strings.RecoveryMessage(_settings.Language, _lastError)
-                : isUsb
-                    ? T("Switch your phone AkisLink app to USB Cable, start sharing, plug in USB, and click Connect.", "Telefonunuzdaki AkisLink'i USB Kablo moduna alın, paylaşımı başlatın, USB'yi takıp Bağlan'a tıklayın.")
-                    : T("Start sharing on the phone, join its Wi-Fi network, and click Connect.", "Telefonda paylaşımı başlatın, Wi-Fi ağına katılın ve Bağlan'a tıklayın.");
+                : isUsbRndis
+                    ? T("Plug in USB, enable Android USB Tethering, start USB Direct on your phone, and click Connect.", "USB'yi takın, Android USB İnternet Paylaşımı'nı açın, telefonda USB Doğrudan'ı başlatıp Bağlan'a tıklayın.")
+                    : isUsbAdb
+                        ? T("Switch your phone AkisLink app to USB ADB, start sharing, plug in USB, and click Connect.", "Telefonunuzdaki AkisLink'i USB ADB moduna alın, paylaşımı başlatın, USB'yi takıp Bağlan'a tıklayın.")
+                        : T("Start sharing on the phone, join its Wi-Fi network, and click Connect.", "Telefonda paylaşımı başlatın, Wi-Fi ağına katılın ve Bağlan'a tıklayın.");
         }
 
         string actionLabel = _active
@@ -898,7 +921,7 @@ public partial class MainWindow : Window
                      PhoneIpBox, PortBox, AdapterCombo, DnsCombo, CustomDohBox, MtuBox, TunStackCombo,
                      DataSaverCheck, BlockAdsCheck, BypassLanCheck, BlockQuicCheck, SplitTunnelModeCombo,
                      BypassAppsBox, PickAppsBtn, PresetDiscordBtn, PresetBrowsersBtn, AdbPathBox,
-                     Ipv6Check, PasteSetupBtn, SaveSettingsBtn, DiscardSettingsBtn
+                     Ipv6Check, PasteSetupBtn, SaveSettingsBtn, GamingPresetBtn, DiscardSettingsBtn
                  })
         {
             ctrl.IsEnabled = allowEdit;
@@ -963,7 +986,7 @@ public partial class MainWindow : Window
 
     private async Task StartConnectionAsync()
     {
-        if (_settings.ConnectionMode != "usb")
+        if (_settings.ConnectionMode == "wifi")
         {
             string ssid = SsidBox.Text.Trim();
             if (!SettingsStore.IsValidSsid(ssid))
@@ -1028,13 +1051,14 @@ public partial class MainWindow : Window
 
     private async Task StartProxyModeAsync()
     {
-        bool isUsb = _settings.ConnectionMode == "usb";
+        bool isUsbAdb = _settings.ConnectionMode == "usb";
+        bool isUsbRndis = _settings.ConnectionMode == "usb_rndis";
         _pending = true;
         UpdateUiState();
         try
         {
             string targetHost;
-            if (isUsb)
+            if (isUsbAdb)
             {
                 string? adb = AdbHelper.ResolveExecutable(_settings.AdbPath, AppContext.BaseDirectory);
                 if (adb == null)
@@ -1063,6 +1087,19 @@ public partial class MainWindow : Window
                 _proxyModeAdbPath = adb;
                 targetHost = "127.0.0.1";
             }
+            else if (isUsbRndis)
+            {
+                var rndis = UsbNetworkNative.FindActiveUsbRndisAdapter();
+                if (rndis == null)
+                {
+                    _lastError = "USB_RNDIS_MISSING";
+                    _pending = false;
+                    UpdateUiState();
+                    return;
+                }
+                _proxyModeRndisAdapter = rndis.AdapterName;
+                targetHost = rndis.PhoneGatewayIpv4;
+            }
             else
             {
                 var matched = WlanNative.GetWifiInterfaces().FirstOrDefault(w =>
@@ -1081,11 +1118,12 @@ public partial class MainWindow : Window
             bool reachable = await WindowsProxyManager.ProbeHttpProxyAsync(targetHost, 8080);
             if (!reachable)
             {
-                if (isUsb && _proxyModeAdbPath != null)
+                if (isUsbAdb && _proxyModeAdbPath != null)
                 {
                     try { await AdbHelper.RunAsync(_proxyModeAdbPath, "forward --remove tcp:8080", CancellationToken.None); } catch { }
                     _proxyModeAdbPath = null;
                 }
+                _proxyModeRndisAdapter = null;
                 _lastError = "HTTP_PROXY_UNREACHABLE";
                 _pending = false;
                 UpdateUiState();
@@ -1126,6 +1164,16 @@ public partial class MainWindow : Window
             }
             else _proxyDisconnectStreak = 0;
         }
+        else if (_settings.ConnectionMode == "usb_rndis")
+        {
+            bool up = !string.IsNullOrEmpty(_proxyModeRndisAdapter) && UsbNetworkNative.IsAdapterStillUp(_proxyModeRndisAdapter);
+            if (!up)
+            {
+                _proxyDisconnectStreak++;
+                if (_proxyDisconnectStreak >= 3) await StopProxyModeAsync();
+            }
+            else _proxyDisconnectStreak = 0;
+        }
         else
         {
             var ifaces = WlanNative.GetWifiInterfaces();
@@ -1150,6 +1198,7 @@ public partial class MainWindow : Window
     {
         _proxyModeActive = false;
         _active = false;
+        _proxyModeRndisAdapter = null;
         WindowsProxyManager.RestoreIfNeeded(_runtimeDir);
         if (!string.IsNullOrEmpty(_proxyModeAdbPath))
         {
@@ -1278,7 +1327,20 @@ public partial class MainWindow : Window
     private void EnglishButton_Click(object sender, RoutedEventArgs e) { _settings.Language = "en"; ValidationText.Text = ""; SaveCurrentSettings(); RefreshLanguageAndTheme(); }
     private void TurkishButton_Click(object sender, RoutedEventArgs e) { _settings.Language = "tr"; ValidationText.Text = ""; SaveCurrentSettings(); RefreshLanguageAndTheme(); }
     private void WifiModeBtn_Click(object sender, RoutedEventArgs e) { _settings.ConnectionMode = "wifi"; _manualDisconnectLatch = false; _lastError = ""; ValidationText.Text = ""; SaveCurrentSettings(); UpdateUiState(); }
+    private void UsbRndisModeBtn_Click(object sender, RoutedEventArgs e) { _settings.ConnectionMode = "usb_rndis"; _manualDisconnectLatch = false; _lastError = ""; ValidationText.Text = ""; SaveCurrentSettings(); UpdateUiState(); }
     private void UsbModeBtn_Click(object sender, RoutedEventArgs e) { _settings.ConnectionMode = "usb"; _manualDisconnectLatch = false; _lastError = ""; ValidationText.Text = ""; SaveCurrentSettings(); UpdateUiState(); }
+    private void GamingPresetBtn_Click(object sender, RoutedEventArgs e)
+    {
+        MtuBox.Text = "1380";
+        TunStackCombo.SelectedIndex = 0;
+        DataSaverCheck.IsChecked = true;
+        BlockAdsCheck.IsChecked = true;
+        BypassLanCheck.IsChecked = true;
+        BlockQuicCheck.IsChecked = false;
+        ValidationText.Text = T(
+            "Gaming / Low-Latency preset loaded as a draft (MTU 1380, Data Saver + Ad Blocker ON). Click Save to apply.",
+            "Oyun / Düşük Gecikme ön ayarı taslak olarak yüklendi (MTU 1380, Veri Tasarrufu + Reklam Engelleyici AÇIK). Uygulamak için Kaydet'e tıklayın.");
+    }
     private void ThemeSystemBtn_Click(object sender, RoutedEventArgs e) { _settings.Theme = "system"; SaveCurrentSettings(); ApplyTheme(); }
     private void ThemeLightBtn_Click(object sender, RoutedEventArgs e) { _settings.Theme = "light"; SaveCurrentSettings(); ApplyTheme(); }
     private void ThemeDarkBtn_Click(object sender, RoutedEventArgs e) { _settings.Theme = "dark"; SaveCurrentSettings(); ApplyTheme(); }
@@ -1771,12 +1833,16 @@ public partial class MainWindow : Window
             SaveSettingsBtn_Click(this, new RoutedEventArgs());
             ValidationText.Text = "";
 
-            // 3. USB vs Wi-Fi toggle + live speed sparkline preview
+            // 3. USB Direct (No ADB), USB ADB, and Wi-Fi toggle + live speed sparkline preview
             ShowPage(0);
             _settings.Theme = "dark"; ApplyTheme();
+            UsbRndisModeBtn_Click(this, new RoutedEventArgs());
+            await PumpAsync();
+            Assert(WifiFieldsPanel.Visibility == Visibility.Collapsed && UsbNoticeText.Visibility == Visibility.Visible, "USB Direct mode UI toggle failed");
+            Snapshot(this, "native-dark-en-usb-direct.png");
             UsbModeBtn_Click(this, new RoutedEventArgs());
             await PumpAsync();
-            Assert(WifiFieldsPanel.Visibility == Visibility.Collapsed && UsbNoticeText.Visibility == Visibility.Visible, "USB mode UI toggle failed");
+            Assert(WifiFieldsPanel.Visibility == Visibility.Collapsed && UsbNoticeText.Visibility == Visibility.Visible, "USB ADB mode UI toggle failed");
             Snapshot(this, "native-dark-en-usb.png");
             WifiModeBtn_Click(this, new RoutedEventArgs());
             _forcedSmokeState = "ACTIVE";

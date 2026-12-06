@@ -38,10 +38,13 @@ public static class SingBoxConfigBuilder
         return (port, secret);
     }
 
-    public static GeneratedSingBoxConfig Build(AppSettings settings, string resolvedWifiAdapter, int? fixedApiPort = null, string? fixedApiSecret = null)
+    public static GeneratedSingBoxConfig Build(AppSettings settings, string resolvedWifiAdapter, int? fixedApiPort = null, string? fixedApiSecret = null, string? serverOverride = null)
     {
-        bool isUsb = string.Equals(settings.ConnectionMode, "usb", StringComparison.OrdinalIgnoreCase);
-        string effectiveServer = isUsb ? "127.0.0.1" : settings.PhoneAddress.Trim();
+        bool isUsbAdb = string.Equals(settings.ConnectionMode, "usb", StringComparison.OrdinalIgnoreCase);
+        bool isUsbRndis = string.Equals(settings.ConnectionMode, "usb_rndis", StringComparison.OrdinalIgnoreCase);
+        string effectiveServer = isUsbAdb
+            ? "127.0.0.1"
+            : (!string.IsNullOrWhiteSpace(serverOverride) ? serverOverride.Trim() : settings.PhoneAddress.Trim());
         if (!SettingsStore.IsValidIPv4(effectiveServer))
             throw new ArgumentException("PhoneAddress must be a valid IPv4 address.");
         if (settings.Port < 1 || settings.Port > 65535)
@@ -49,7 +52,9 @@ public static class SingBoxConfigBuilder
         if (settings.Mtu < 1280 || settings.Mtu > 1500)
             throw new ArgumentException("MTU must be 1280 to 1500.");
 
-        string effectiveInterface = isUsb ? "USB" : (string.IsNullOrWhiteSpace(resolvedWifiAdapter) ? "Wi-Fi" : resolvedWifiAdapter);
+        string effectiveInterface = isUsbAdb
+            ? "USB"
+            : (string.IsNullOrWhiteSpace(resolvedWifiAdapter) ? (isUsbRndis ? "Ethernet" : "Wi-Fi") : resolvedWifiAdapter);
         string[] appList = SettingsStore.ParseAndValidateBypassApps(settings.BypassApps);
         bool includeOnly = string.Equals(settings.SplitTunnelMode, "include", StringComparison.OrdinalIgnoreCase) && appList.Length > 0;
         var (apiPort, apiSecret) = fixedApiPort.HasValue && !string.IsNullOrEmpty(fixedApiSecret)
@@ -75,7 +80,7 @@ public static class SingBoxConfigBuilder
             ["server_port"] = settings.Port,
             ["version"] = "5"
         };
-        if (isUsb)
+        if (isUsbAdb)
         {
             phoneOutbound["udp_over_tcp"] = new Dictionary<string, object>
             {

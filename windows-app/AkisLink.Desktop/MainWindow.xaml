@@ -245,8 +245,9 @@
                                             </Grid>
                                         </Border>
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,6">
-                                            <Button x:Name="WifiModeBtn" MinWidth="150" Click="WifiModeBtn_Click"/>
-                                            <Button x:Name="UsbModeBtn" MinWidth="180" Click="UsbModeBtn_Click"/>
+                                            <Button x:Name="WifiModeBtn" MinWidth="135" Click="WifiModeBtn_Click"/>
+                                            <Button x:Name="UsbRndisModeBtn" MinWidth="165" Click="UsbRndisModeBtn_Click"/>
+                                            <Button x:Name="UsbModeBtn" MinWidth="150" Click="UsbModeBtn_Click"/>
                                         </StackPanel>
                                         <StackPanel x:Name="WifiFieldsPanel">
                                             <TextBlock x:Name="SsidLabel" FontSize="12"/>
@@ -353,6 +354,7 @@
                                     <Button x:Name="PasteSetupBtn" HorizontalAlignment="Left" Click="PasteSetupBtn_Click"/>
                                     <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                                         <Button x:Name="SaveSettingsBtn" Click="SaveSettingsBtn_Click"/>
+                                        <Button x:Name="GamingPresetBtn" Click="GamingPresetBtn_Click"/>
                                         <Button x:Name="DiscardSettingsBtn" Click="DiscardSettingsBtn_Click"/>
                                     </StackPanel>
                                 </StackPanel>
