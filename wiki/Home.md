@@ -1,6 +1,6 @@
 # AkisLink Wiki
 
-> **[Türkçe Wiki Ana Sayfası →](Ana-Sayfa-TR.md)** • **Author:** [mazejk](https://github.com/mazejk) • **Latest Release:** [v3.0.2](https://github.com/mazejk/AkisLink/releases/latest) • **License:** GPL-3.0
+> **[Türkçe Wiki Ana Sayfası →](Ana-Sayfa-TR.md)** • **Author:** [mazejk](https://github.com/mazejk) • **Latest Release:** [v3.1.0](https://github.com/mazejk/AkisLink/releases/latest) • **License:** GPL-3.0
 
 **AkisLink** is a free, open-source, rootless internet-sharing suite for **Android** and **Windows** (plus zero-app sharing to **iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, and Smart TVs**). It shares your phone's **Mobile Data**, **Wi-Fi (Repeater)**, or **Active Phone VPN** directly over **Wi-Fi Direct**, **USB Direct (No ADB)**, or **USB ADB**, with optional **live-switchable ByeDPI** bypass. **No remote VPN server is ever used.**
 

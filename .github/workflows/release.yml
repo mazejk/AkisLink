@@ -216,17 +216,15 @@ jobs:
           2. **Android (Android 10+ ARM64):** İndirdiğiniz \`.apk\` dosyasını telefonunuza kurun.
           3. **Bağlanın:** **Wi-Fi**, **USB Doğrudan (ADB'siz, en hızlı)** veya **USB ADB** seçip bağlanın.
 
-          ### Highlights
-          - **Fixed Windows Disconnect orphan Wintun adapter bug:** `sing-box` now shuts down gracefully via `CTRL_BREAK_EVENT` inside a guaranteed `finally` block (with orphan cleanup fallback), ensuring the virtual Ethernet adapter and Windows routes are always removed cleanly on Disconnect!
-          - **True RFC 1928 Multi-Destination SOCKS5 UDP** in Android ByeDPI — fixes WebRTC packet-loss tests (`packetlosstest.com`), Discord ICE/voice, and multi-server gaming UDP while keeping Full-Cone NAT (`endpoint_independent_nat`) enabled!
-          - **Clean Android App Name** (removed `(Dev)` suffix from CI builds) + English default across Windows, Android, Setup Wizards, and Windows Installer (with full **Türkçe** support)
-          - **First-Run Setup Wizard + Simple / Advanced Mode** on both Windows & Android (calm everyday language in Simple Mode; re-runnable wizard anytime from Settings)
-          - **Live Android DPI Preset Hot-Swap** — switch bypass presets while sharing without disconnecting Wi-Fi or USB!
-          - **8-character readable Wi-Fi passwords**, **Android Sharing Stability Boost** (prioritized forwarding, cellular keep-alive, 1-tap Data Saver shortcut), **Named Profiles & JSON Import/Export**, per-section resets + confirmed Factory Reset
-          - **Windows UX upgrades:** Data Saver OFF by default, scroll-safe dropdowns, WorkArea-responsive larger window, live status dot, 1-click in-app updater
-          - Native compiled \`.NET 10\` Windows desktop app + optional Background Service (zero repeated UAC prompts) & No-Admin System Proxy mode
-          - 3 connection transports: **Wi-Fi Hotspot** (with 1-click Join Wi-Fi & QR), **USB Direct (No ADB / RNDIS)**, and **USB ADB (zero-alloc UoT v2)**
-          - **SplitWire Dual-Network Mode** + Visual Running-Apps Picker, built-in **HTTP/HTTPS + PAC + Setup Portal + Apple \`.mobileconfig\`** (\`:8080\`), **Wi-Fi Repeater** & **Share Phone VPN**, and **Network Doctor** (HTTPS latency + jitter + STUN UDP)
+          ### Highlights (v${VER})
+          - **Whole-Codebase Stability & Security Hardening (60+ verified fixes across Windows & Android):**
+            - **Windows Core & Routing:** Moved TUN IPv4 to \`198.18.0.1/30\` + excluded full \`172.16.0.0/12\` (Docker/WSL2 safe), scoped SplitWire \`include\` DNS/AdBlock/QUIC rules strictly to selected apps, added dual-network \`direct\` interface binding, ranked USB RNDIS detection (rejecting APIPA), fixed ADB pipe deadlocks, bounded Named Pipe timeouts/frame limits, crash-safe System Proxy corrupt-backup recovery, atomic \`.part\` update downloads, and graceful \`--stop-all\` installer teardown.
+            - **Windows Desktop WPF UI:** Async shutdown state machine, production unhandled-exception & Windows logoff proxy restore, user-session \`adb.exe\` resolution for the Background Service, re-entrancy locks, and wizard/profile/startup edge-case fixes.
+            - **Android Native ByeDPI C/JNI & Relays:** Fixed heap over-reads/overflows in HTTP redirect / TLS SNI / OOB / \`part_tls\`, restored UDP default TTL on send error, fixed IPv6 cache key & host-order \`--pf\` port filtering, synchronized JNI socket/engine lifecycle, guarded PAC \`isInNet()\` behind an IPv4 regex (eliminates 5–30s iPhone/Mac/Windows DNS hangs), added active-socket tracking & cellular rebind in \`UotUsbRelay\`/\`HttpProxyBridge\`, and fixed 2x Wi-Fi/RNDIS data-cap double counting.
+          - **Performance & Quality-of-Life Upgrades:**
+            - **Android Native Speed & Screen-Wake Stability:** 256 KB TCP socket buffers + TCP Keepalive (\`30s/10s×3\`), 64-entry 60s in-memory DNS cache (auto-invalidated on cellular handoff), \`ACTION_SCREEN_ON\` cellular modem wake nudge, real-time speed + uptime on Home & notification, **1-tap \`Bypass ON / OFF\` notification live toggle**, and **1-tap Home battery-exemption button**.
+            - **Windows Fast-Path Connect & Desktop QoL:** Removed blind 2.5 s Wi-Fi connect delay (immediate SOCKS5 probe + 600 ms link polling), **1-click Apply & Reconnect** banner for pending settings, **Live Link Readiness** indicator, **Session Data Cap progress bar**, live status/speed inside the tray menu, keyboard shortcuts (\`Ctrl+Enter\`, \`Ctrl+1..4\`, \`Ctrl+T\`), and silent startup update check with clickable header badge.
+          - Native compiled \`.NET 10\` Windows desktop app + optional Background Service (zero repeated UAC prompts), No-Admin System Proxy mode, Wi-Fi Hotspot / USB Direct (No ADB) / USB ADB transports, RFC 1928 multi-destination SOCKS5 UDP, Live Android DPI Preset Hot-Swap, and bilingual **English / Türkçe** UI.
 
           ### Verification & Notices
           - Verify checksums using \`SHA256SUMS.txt\`.
