@@ -73,6 +73,7 @@ public static class SettingsStore
         if (!ValidDnsPresets.Contains(s.DnsPreset)) s.DnsPreset = "cloudflare";
         if (s.Mtu < 1280 || s.Mtu > 1500) s.Mtu = 1400;
         if (s.Port < 1 || s.Port > 65535) s.Port = 1080;
+        if (s.SessionDataLimitGb < 0 || s.SessionDataLimitGb > 1000) s.SessionDataLimitGb = 0;
         if (string.IsNullOrWhiteSpace(s.InterfaceAlias)) s.InterfaceAlias = "Auto";
         s.Ssid ??= "DIRECT-AL-AkisLink";
         s.PhoneAddress ??= "192.168.49.1";
@@ -120,8 +121,8 @@ public static class SettingsStore
     {
         long safe = Math.Max(0, bytes);
         if (safe < 1024) return $"{safe} B";
-        if (safe < 1024 * 1024) return $"{safe / 1024.0:0.0} KB";
-        if (safe < 1024L * 1024L * 1024L) return $"{safe / (1024.0 * 1024.0):0.0} MB";
-        return $"{safe / (1024.0 * 1024.0 * 1024.0):0.00} GB";
+        if (safe < 1024 * 1024) return string.Format(CultureInfo.InvariantCulture, "{0:0.0} KB", safe / 1024.0);
+        if (safe < 1024L * 1024L * 1024L) return string.Format(CultureInfo.InvariantCulture, "{0:0.0} MB", safe / (1024.0 * 1024.0));
+        return string.Format(CultureInfo.InvariantCulture, "{0:0.00} GB", safe / (1024.0 * 1024.0 * 1024.0));
     }
 }

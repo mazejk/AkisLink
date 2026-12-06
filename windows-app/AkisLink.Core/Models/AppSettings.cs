@@ -55,6 +55,18 @@ public sealed class AppSettings
     [JsonPropertyName("theme")]
     public string Theme { get; set; } = "system";
 
+    [JsonPropertyName("autoConnect")]
+    public bool AutoConnect { get; set; } = false;
+
+    [JsonPropertyName("startWithWindows")]
+    public bool StartWithWindows { get; set; } = false;
+
+    [JsonPropertyName("sessionDataLimitGb")]
+    public int SessionDataLimitGb { get; set; } = 0;
+
+    [JsonPropertyName("autoDisconnectOnLimit")]
+    public bool AutoDisconnectOnLimit { get; set; } = false;
+
     public string ConnectionFingerprint() => string.Join("|",
         ConnectionMode, AdbPath, Ssid, PhoneAddress, Port, InterfaceAlias,
         EnableIPv6, DnsPreset, CustomDohUrl, Mtu, BypassLan, BlockQuic, DataSaver, BypassApps);
@@ -77,6 +89,10 @@ public sealed class AppSettings
         BypassApps = BypassApps,
         Language = Language,
         MinimizeToTray = MinimizeToTray,
-        Theme = Theme
+        Theme = Theme,
+        AutoConnect = AutoConnect,
+        StartWithWindows = StartWithWindows,
+        SessionDataLimitGb = SessionDataLimitGb,
+        AutoDisconnectOnLimit = AutoDisconnectOnLimit
     };
 }

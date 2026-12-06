@@ -11,6 +11,7 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
         bool smokeTest = e.Args.Any(a => a.Equals("--smoke-test", StringComparison.OrdinalIgnoreCase));
+        bool startMinimized = !smokeTest && e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
         string? smokeDir = null;
         for (int i = 0; i < e.Args.Length - 1; i++)
         {
@@ -48,9 +49,12 @@ public partial class App : System.Windows.Application
 
         try
         {
-            var main = new MainWindow(smokeTest, smokeDir);
+            var main = new MainWindow(smokeTest, smokeDir, startMinimized);
             MainWindow = main;
-            main.Show();
+            if (!startMinimized)
+            {
+                main.Show();
+            }
         }
         catch (Exception ex)
         {

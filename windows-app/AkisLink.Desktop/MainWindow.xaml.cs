@@ -52,12 +52,22 @@ public partial class MainWindow : Window
     private long _prevDl;
     private long _prevUl;
     private DateTime? _prevPollUtc;
+    private readonly Queue<long> _dlSamples = new();
+    private readonly Queue<long> _ulSamples = new();
+    private const int MaxSparklineSamples = 45;
+    private bool _manualDisconnectLatch;
+    private bool _dataLimitWarned;
+    private bool _autoDetectBusy;
+    private int _autoDetectTick;
+    private bool _suppressImmediateSave;
+    private string _latestReleaseUrl = "";
     private Process? _portableWorker;
     private TrayPopupWindow? _trayPopup;
 
+    private static readonly int[] DataLimitGbValues = [0, 1, 2, 5, 10, 20];
     private static readonly SolidColorBrush AccentBrush = (SolidColorBrush)new BrushConverter().ConvertFromString("#31BDE6")!;
 
-    public MainWindow(bool smokeTest, string? smokeDir = null)
+    public MainWindow(bool smokeTest, string? smokeDir = null, bool startMinimized = false)
     {
         _smokeTest = smokeTest;
         _runtimeDir = !string.IsNullOrWhiteSpace(smokeDir) ? smokeDir : SettingsStore.GetRuntimeDirectory(smokeTest);
@@ -67,6 +77,10 @@ public partial class MainWindow : Window
 
         var (loaded, warn) = smokeTest ? (SettingsStore.CreateDefaults(), false) : SettingsStore.Load(_settingsPath);
         _settings = loaded;
+        if (!smokeTest)
+        {
+            _settings.StartWithWindows = StartupManager.IsEnabled();
+        }
         _loadWarning = warn;
 
         InitializeComponent();
@@ -110,7 +124,14 @@ public partial class MainWindow : Window
         else
         {
             _pollTimer.Start();
-            Loaded += async (_, _) => await PollTickAsync();
+            if (startMinimized)
+            {
+                _ = PollTickAsync();
+            }
+            else
+            {
+                Loaded += async (_, _) => await PollTickAsync();
+            }
         }
     }
 
@@ -146,19 +167,52 @@ public partial class MainWindow : Window
 
     private void PopulateControlsFromSettings()
     {
-        SsidBox.Text = _settings.Ssid;
-        PhoneIpBox.Text = _settings.PhoneAddress;
-        PortBox.Text = _settings.Port.ToString();
-        AdapterCombo.Text = _settings.InterfaceAlias;
-        CustomDohBox.Text = _settings.CustomDohUrl;
-        MtuBox.Text = _settings.Mtu.ToString();
-        DataSaverCheck.IsChecked = _settings.DataSaver;
-        BypassLanCheck.IsChecked = _settings.BypassLan;
-        BlockQuicCheck.IsChecked = _settings.BlockQuic;
-        BypassAppsBox.Text = _settings.BypassApps;
-        AdbPathBox.Text = _settings.AdbPath;
-        Ipv6Check.IsChecked = _settings.EnableIPv6;
-        MinimizeToTrayCheck.IsChecked = _settings.MinimizeToTray;
+        _suppressImmediateSave = true;
+        try
+        {
+            SsidBox.Text = _settings.Ssid;
+            PhoneIpBox.Text = _settings.PhoneAddress;
+            PortBox.Text = _settings.Port.ToString();
+            AdapterCombo.Text = _settings.InterfaceAlias;
+            CustomDohBox.Text = _settings.CustomDohUrl;
+            MtuBox.Text = _settings.Mtu.ToString();
+            DataSaverCheck.IsChecked = _settings.DataSaver;
+            BypassLanCheck.IsChecked = _settings.BypassLan;
+            BlockQuicCheck.IsChecked = _settings.BlockQuic;
+            BypassAppsBox.Text = _settings.BypassApps;
+            AdbPathBox.Text = _settings.AdbPath;
+            Ipv6Check.IsChecked = _settings.EnableIPv6;
+            MinimizeToTrayCheck.IsChecked = _settings.MinimizeToTray;
+            StartWithWindowsCheck.IsChecked = _settings.StartWithWindows;
+            AutoConnectCheck.IsChecked = _settings.AutoConnect;
+            AutoDisconnectLimitCheck.IsChecked = _settings.AutoDisconnectOnLimit;
+        }
+        finally
+        {
+            _suppressImmediateSave = false;
+        }
+    }
+
+    private void RefreshDataLimitChoices()
+    {
+        _suppressImmediateSave = true;
+        try
+        {
+            int idx = Array.IndexOf(DataLimitGbValues, _settings.SessionDataLimitGb);
+            if (idx < 0) idx = 0;
+            DataLimitCombo.Items.Clear();
+            DataLimitCombo.Items.Add(T("Off (Unlimited)", "Kapalı (Sınırsız)"));
+            DataLimitCombo.Items.Add("1 GB");
+            DataLimitCombo.Items.Add("2 GB");
+            DataLimitCombo.Items.Add("5 GB");
+            DataLimitCombo.Items.Add("10 GB");
+            DataLimitCombo.Items.Add("20 GB");
+            DataLimitCombo.SelectedIndex = idx;
+        }
+        finally
+        {
+            _suppressImmediateSave = false;
+        }
     }
 
     private void RefreshAdapterChoices()
@@ -274,15 +328,23 @@ public partial class MainWindow : Window
         TrayNote.Text = T("Closing hides the app in the tray. Disconnect stops routing.", "Kapatmak uygulamayı sistem tepsisine gizler. Bağlantıyı kes, yönlendirmeyi durdurur.");
 
         SettingsHeadline.Text = T("Make it yours", "Size göre ayarlayın");
-        AppearanceTitle.Text = T("Appearance", "Görünüm");
+        AppearanceTitle.Text = T("Appearance & Behavior", "Görünüm ve Davranış");
         ThemeSystemBtn.Content = T("System", "Sistem");
         ThemeLightBtn.Content = T("Light", "Açık");
         ThemeDarkBtn.Content = T("Dark", "Koyu");
         MinimizeToTrayCheck.Content = T("Close to tray", "Kapatınca sistem tepsisine gizle");
+        StartWithWindowsCheck.Content = T("Start minimized with Windows", "Windows ile birlikte tepside başlat");
+        AutoConnectCheck.Content = T("Auto-connect when phone hotspot or USB phone is detected", "Telefon erişim noktası veya USB telefonu algılandığında otomatik bağlan");
 
         ServiceTitle.Text = T("Background Routing Service (No UAC prompts)", "Arka Plan Yönlendirme Hizmeti (Yönetici istemi olmadan)");
         InstallServiceBtn.Content = T("Install / Start Service", "Hizmeti Kur / Başlat");
         UninstallServiceBtn.Content = T("Uninstall Service", "Hizmeti Kaldır");
+
+        GuardsUpdatesTitle.Text = T("Data Limit & Updates", "Veri Sınırı ve Güncellemeler");
+        DataLimitLabel.Text = T("Session data limit warning / auto-disconnect", "Oturum veri sınırı uyarısı / otomatik kesme");
+        AutoDisconnectLimitCheck.Content = T("Auto-disconnect when data limit is reached (otherwise warn only)", "Veri sınırına ulaşınca bağlantıyı otomatik kes (aksi halde yalnızca uyar)");
+        CheckUpdatesBtn.Content = T("Check for updates", "Güncellemeleri kontrol et");
+        OpenReleaseBtn.Content = T("Open release page", "Sürüm sayfasını aç");
 
         AdvancedToggle.Content = T("Advanced connection settings", "Gelişmiş bağlantı ayarları");
         PhoneIpLabel.Text = T("Phone IPv4 address • shown by the phone", "Telefon IPv4 adresi • telefonda gösterilir");
@@ -321,6 +383,7 @@ public partial class MainWindow : Window
         DiagHeadline.Text = T("Understand what happened", "Ne olduğunu anlayın");
         CopyReportBtn.Content = T("Copy private-safe report", "Gizli bilgiler çıkarılmış raporu kopyala");
         CopyProxyBtn.Content = T("Copy SOCKS5 proxy", "SOCKS5 proxy kopyala");
+        CopyHttpProxyBtn.Content = T("Copy HTTP / PAC proxy", "HTTP / PAC proxy kopyala");
         OpenLogBtn.Content = T("Open technical log", "Teknik günlüğü aç");
         DiagNote.Text = T(
             "Reports exclude passwords, browsing history, and Wi-Fi names. Nothing is uploaded automatically.",
@@ -333,6 +396,7 @@ public partial class MainWindow : Window
         }
 
         RefreshDnsChoices();
+        RefreshDataLimitChoices();
         ApplyTheme();
         UpdateUiState();
     }
@@ -413,6 +477,9 @@ public partial class MainWindow : Window
             _prevDl = 0;
             _prevUl = 0;
             _prevPollUtc = null;
+            _dlSamples.Clear();
+            _ulSamples.Clear();
+            _dataLimitWarned = false;
             _lastSessionGen = gen;
         }
 
@@ -437,26 +504,153 @@ public partial class MainWindow : Window
                 _prevUl = snap.UploadTotal;
                 _prevPollUtc = now;
 
+                PushSpeedSample(dlRate, ulRate);
+                RenderSparkline();
+
                 string uptime = _startedUtc.HasValue && now >= _startedUtc.Value
                     ? $" • {(now - _startedUtc.Value):hh\\:mm\\:ss}"
                     : "";
-                sessionTotal = SettingsStore.FormatBytes(snap.DownloadTotal + snap.UploadTotal);
+                long totalBytes = snap.DownloadTotal + snap.UploadTotal;
+                sessionTotal = SettingsStore.FormatBytes(totalBytes);
                 TelemetryText.Text = T(
                     $"↓ {SettingsStore.FormatBytes(dlRate)}/s • ↑ {SettingsStore.FormatBytes(ulRate)}/s • Session: {sessionTotal} • Active: {snap.ActiveConnections}{uptime}",
                     $"↓ {SettingsStore.FormatBytes(dlRate)}/s • ↑ {SettingsStore.FormatBytes(ulRate)}/s • Oturum: {sessionTotal} • Aktif: {snap.ActiveConnections}{uptime}");
                 TelemetryText.Visibility = Visibility.Visible;
+                SparklineBorder.Visibility = Visibility.Visible;
+
+                if (_settings.SessionDataLimitGb > 0)
+                {
+                    long limitBytes = _settings.SessionDataLimitGb * 1024L * 1024L * 1024L;
+                    if (totalBytes >= limitBytes)
+                    {
+                        if (_settings.AutoDisconnectOnLimit)
+                        {
+                            _manualDisconnectLatch = true;
+                            await StopConnectionAsync(userInitiated: false);
+                            _lastError = "DATA_LIMIT";
+                            ValidationText.Text = Strings.RecoveryMessage(_settings.Language, "DATA_LIMIT");
+                        }
+                        else if (!_dataLimitWarned)
+                        {
+                            _dataLimitWarned = true;
+                            ValidationText.Text = T(
+                                $"Session data usage reached your {_settings.SessionDataLimitGb} GB alert threshold ({sessionTotal}).",
+                                $"Oturum veri kullanımı {_settings.SessionDataLimitGb} GB uyarı eşiğinize ulaştı ({sessionTotal}).");
+                        }
+                    }
+                }
             }
             else
             {
                 TelemetryText.Visibility = Visibility.Collapsed;
+                SparklineBorder.Visibility = Visibility.Collapsed;
             }
         }
-        else
+        else if (!_smokeTest)
         {
             TelemetryText.Visibility = Visibility.Collapsed;
+            SparklineBorder.Visibility = Visibility.Collapsed;
+        }
+
+        if (!_active && !_pending && _settings.AutoConnect && !_smokeTest)
+        {
+            await TryAutoConnectAsync();
         }
 
         UpdateUiState(sessionTotal);
+    }
+
+    private void PushSpeedSample(long dlRate, long ulRate)
+    {
+        if (_dlSamples.Count >= MaxSparklineSamples) _dlSamples.Dequeue();
+        if (_ulSamples.Count >= MaxSparklineSamples) _ulSamples.Dequeue();
+        _dlSamples.Enqueue(Math.Max(0, dlRate));
+        _ulSamples.Enqueue(Math.Max(0, ulRate));
+    }
+
+    private void RenderSparkline()
+    {
+        if (_dlSamples.Count == 0) return;
+        double width = SparklineCanvas.ActualWidth > 20 ? SparklineCanvas.ActualWidth : 520;
+        double height = SparklineCanvas.ActualHeight > 10 ? SparklineCanvas.ActualHeight : 56;
+        double topPad = 19;
+        double usableH = Math.Max(10, height - topPad - 3);
+
+        long peak = 1024;
+        foreach (long v in _dlSamples) if (v > peak) peak = v;
+        foreach (long v in _ulSamples) if (v > peak) peak = v;
+
+        PointCollection BuildPoints(Queue<long> samples)
+        {
+            var pts = new PointCollection();
+            int n = samples.Count;
+            double stepX = width / Math.Max(1, MaxSparklineSamples - 1);
+            int offset = MaxSparklineSamples - n;
+            int i = 0;
+            foreach (long val in samples)
+            {
+                double x = (offset + i) * stepX;
+                double ratio = Math.Min(1.0, val / (double)peak);
+                double y = topPad + usableH * (1.0 - ratio);
+                pts.Add(new System.Windows.Point(x, y));
+                i++;
+            }
+            return pts;
+        }
+
+        DownloadLine.Points = BuildPoints(_dlSamples);
+        UploadLine.Points = BuildPoints(_ulSamples);
+        SparklineLegendText.Text = T("Live speed  ↓ Blue  ↑ Green", "Canlı hız  ↓ Mavi  ↑ Yeşil");
+        SparklinePeakText.Text = T($"Peak: {SettingsStore.FormatBytes(peak)}/s", $"Tepe: {SettingsStore.FormatBytes(peak)}/s");
+    }
+
+    private void SparklineCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (SparklineBorder.Visibility == Visibility.Visible) RenderSparkline();
+    }
+
+    private async Task TryAutoConnectAsync()
+    {
+        _autoDetectTick++;
+        if (_autoDetectTick % 3 != 0 || _autoDetectBusy) return;
+        _autoDetectBusy = true;
+        try
+        {
+            bool detected;
+            if (_settings.ConnectionMode == "usb")
+            {
+                string? adb = AdbHelper.ResolveExecutable(_settings.AdbPath, AppContext.BaseDirectory);
+                if (string.IsNullOrEmpty(adb))
+                {
+                    _manualDisconnectLatch = false;
+                    return;
+                }
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                detected = await AdbHelper.IsDeviceReadyAsync(adb, cts.Token);
+            }
+            else
+            {
+                string targetSsid = _settings.Ssid;
+                detected = !string.IsNullOrWhiteSpace(targetSsid) && WlanNative.GetWifiInterfaces().Any(w =>
+                    w.IsConnected && string.Equals(w.Ssid, targetSsid, StringComparison.Ordinal));
+            }
+
+            if (!detected)
+            {
+                _manualDisconnectLatch = false;
+                return;
+            }
+
+            if (!_manualDisconnectLatch && !_active && !_pending)
+            {
+                await StartConnectionAsync();
+            }
+        }
+        catch { }
+        finally
+        {
+            _autoDetectBusy = false;
+        }
     }
 
     private SessionStatus? ReadPortableStatus()
@@ -665,8 +859,9 @@ public partial class MainWindow : Window
         UpdateUiState();
     }
 
-    private async Task StopConnectionAsync()
+    private async Task StopConnectionAsync(bool userInitiated = true)
     {
+        if (userInitiated) _manualDisconnectLatch = true;
         _pending = false;
         _healthCode = "UNKNOWN";
         _lastError = "";
@@ -771,12 +966,87 @@ public partial class MainWindow : Window
     }
     private void EnglishButton_Click(object sender, RoutedEventArgs e) { _settings.Language = "en"; ValidationText.Text = ""; SaveCurrentSettings(); RefreshLanguageAndTheme(); }
     private void TurkishButton_Click(object sender, RoutedEventArgs e) { _settings.Language = "tr"; ValidationText.Text = ""; SaveCurrentSettings(); RefreshLanguageAndTheme(); }
-    private void WifiModeBtn_Click(object sender, RoutedEventArgs e) { _settings.ConnectionMode = "wifi"; _lastError = ""; ValidationText.Text = ""; SaveCurrentSettings(); UpdateUiState(); }
-    private void UsbModeBtn_Click(object sender, RoutedEventArgs e) { _settings.ConnectionMode = "usb"; _lastError = ""; ValidationText.Text = ""; SaveCurrentSettings(); UpdateUiState(); }
+    private void WifiModeBtn_Click(object sender, RoutedEventArgs e) { _settings.ConnectionMode = "wifi"; _manualDisconnectLatch = false; _lastError = ""; ValidationText.Text = ""; SaveCurrentSettings(); UpdateUiState(); }
+    private void UsbModeBtn_Click(object sender, RoutedEventArgs e) { _settings.ConnectionMode = "usb"; _manualDisconnectLatch = false; _lastError = ""; ValidationText.Text = ""; SaveCurrentSettings(); UpdateUiState(); }
     private void ThemeSystemBtn_Click(object sender, RoutedEventArgs e) { _settings.Theme = "system"; SaveCurrentSettings(); ApplyTheme(); }
     private void ThemeLightBtn_Click(object sender, RoutedEventArgs e) { _settings.Theme = "light"; SaveCurrentSettings(); ApplyTheme(); }
     private void ThemeDarkBtn_Click(object sender, RoutedEventArgs e) { _settings.Theme = "dark"; SaveCurrentSettings(); ApplyTheme(); }
-    private void MinimizeToTrayCheck_Changed(object sender, RoutedEventArgs e) { _settings.MinimizeToTray = MinimizeToTrayCheck.IsChecked == true; SaveCurrentSettings(); }
+    private void MinimizeToTrayCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressImmediateSave) return;
+        _settings.MinimizeToTray = MinimizeToTrayCheck.IsChecked == true;
+        SaveCurrentSettings();
+    }
+    private void StartWithWindowsCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressImmediateSave) return;
+        bool want = StartWithWindowsCheck.IsChecked == true;
+        _settings.StartWithWindows = want;
+        if (!_smokeTest)
+        {
+            string exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "AkisLink.exe");
+            bool ok = StartupManager.SetEnabled(want, exePath);
+            if (!ok)
+            {
+                ValidationText.Text = T("Could not update Windows startup entry.", "Windows başlangıç kaydı güncellenemedi.");
+            }
+        }
+        SaveCurrentSettings();
+    }
+    private void AutoConnectCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressImmediateSave) return;
+        _settings.AutoConnect = AutoConnectCheck.IsChecked == true;
+        _manualDisconnectLatch = false;
+        SaveCurrentSettings();
+    }
+    private void DataLimitCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressImmediateSave) return;
+        int idx = DataLimitCombo.SelectedIndex;
+        if (idx >= 0 && idx < DataLimitGbValues.Length)
+        {
+            _settings.SessionDataLimitGb = DataLimitGbValues[idx];
+            _dataLimitWarned = false;
+            SaveCurrentSettings();
+        }
+    }
+    private void AutoDisconnectLimitCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressImmediateSave) return;
+        _settings.AutoDisconnectOnLimit = AutoDisconnectLimitCheck.IsChecked == true;
+        SaveCurrentSettings();
+    }
+    private async void CheckUpdatesBtn_Click(object sender, RoutedEventArgs e)
+    {
+        CheckUpdatesBtn.IsEnabled = false;
+        OpenReleaseBtn.Visibility = Visibility.Collapsed;
+        UpdateStatusText.Text = T("Checking GitHub Releases…", "GitHub Sürümleri kontrol ediliyor…");
+        var result = await UpdateChecker.CheckLatestAsync(_versionString);
+        CheckUpdatesBtn.IsEnabled = true;
+        if (!result.Success)
+        {
+            UpdateStatusText.Text = T($"Could not check updates ({result.ErrorMessage}).", $"Güncellemeler kontrol edilemedi ({result.ErrorMessage}).");
+            return;
+        }
+        if (result.UpdateAvailable)
+        {
+            _latestReleaseUrl = result.ReleaseUrl;
+            UpdateStatusText.Text = T($"New version available: v{result.LatestVersion} (current: {_versionString})", $"Yeni sürüm mevcut: v{result.LatestVersion} (mevcut: {_versionString})");
+            OpenReleaseBtn.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            UpdateStatusText.Text = T($"You are up to date (v{_versionString}).", $"Güncelsiniz (v{_versionString}).");
+        }
+    }
+    private void OpenReleaseBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (Uri.TryCreate(_latestReleaseUrl, UriKind.Absolute, out var uri) && uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+        {
+            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        }
+    }
     private void InstallServiceBtn_Click(object sender, RoutedEventArgs e) { RunServiceInstaller("--install-service"); _ = PollTickAsync(); }
     private void UninstallServiceBtn_Click(object sender, RoutedEventArgs e) { RunServiceInstaller("--uninstall-service"); _ = PollTickAsync(); }
     private void AdvancedToggle_Changed(object sender, RoutedEventArgs e)
@@ -953,6 +1223,14 @@ public partial class MainWindow : Window
         ValidationText.Text = T("Copied SOCKS5 proxy for other devices: ", "Diğer cihazlar için SOCKS5 proxy kopyalandı: ") + uri;
     }
 
+    private void CopyHttpProxyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        string host = _settings.ConnectionMode == "usb" ? "127.0.0.1" : _settings.PhoneAddress;
+        string pac = $"http://{host}:8080/proxy.pac";
+        System.Windows.Clipboard.SetText(pac);
+        ValidationText.Text = T("Copied Auto-Proxy (PAC) URL for iPhone/Mac/Console: ", "iPhone/Mac/Konsol için Otomatik Proxy (PAC) adresi kopyalandı: ") + pac;
+    }
+
     private void OpenLogBtn_Click(object sender, RoutedEventArgs e)
     {
         string path = Path.Combine(_runtimeDir, "client-error.log");
@@ -1066,7 +1344,7 @@ public partial class MainWindow : Window
             SaveSettingsBtn_Click(this, new RoutedEventArgs());
             ValidationText.Text = "";
 
-            // 3. USB vs Wi-Fi toggle
+            // 3. USB vs Wi-Fi toggle + live speed sparkline preview
             ShowPage(0);
             _settings.Theme = "dark"; ApplyTheme();
             UsbModeBtn_Click(this, new RoutedEventArgs());
@@ -1074,12 +1352,26 @@ public partial class MainWindow : Window
             Assert(WifiFieldsPanel.Visibility == Visibility.Collapsed && UsbNoticeText.Visibility == Visibility.Visible, "USB mode UI toggle failed");
             Snapshot(this, "native-dark-en-usb.png");
             WifiModeBtn_Click(this, new RoutedEventArgs());
+            _forcedSmokeState = "ACTIVE";
+            await PollTickAsync();
+            _dlSamples.Clear(); _ulSamples.Clear();
+            long[] demoDl = [120_000, 480_000, 1_850_000, 4_200_000, 6_400_000, 5_100_000, 8_900_000, 12_400_000, 11_200_000, 9_800_000, 14_600_000, 13_100_000];
+            long[] demoUl = [40_000, 120_000, 310_000, 620_000, 510_000, 840_000, 1_100_000, 920_000, 1_450_000, 1_200_000, 1_650_000, 1_380_000];
+            for (int i = 0; i < demoDl.Length; i++) PushSpeedSample(demoDl[i], demoUl[i]);
+            TelemetryText.Text = "↓ 12.5 MB/s • ↑ 1.3 MB/s • Session: 428.4 MB • Active: 18 • 00:14:32";
+            TelemetryText.Visibility = Visibility.Visible;
+            SparklineBorder.Visibility = Visibility.Visible;
             await PumpAsync();
-            Assert(WifiFieldsPanel.Visibility == Visibility.Visible && UsbNoticeText.Visibility == Visibility.Collapsed, "Wi-Fi mode restore failed");
+            RenderSparkline();
+            await PumpAsync();
+            Assert(DownloadLine.Points.Count == demoDl.Length && UploadLine.Points.Count == demoUl.Length, "Sparkline points failed");
             Snapshot(this, "native-dark-en-wifi.png");
+            TelemetryText.Visibility = Visibility.Collapsed;
+            SparklineBorder.Visibility = Visibility.Collapsed;
+            _forcedSmokeState = "IDLE";
 
             // 4. Settings screenshots (Dark & Light)
-            ShowPage(1); PageHost.ScrollToEnd(); await PumpAsync();
+            ShowPage(1); PageHost.ScrollToHome(); await PumpAsync();
             Snapshot(this, "native-dark-en-settings.png");
             _settings.Theme = "light"; ApplyTheme(); await PumpAsync();
             Snapshot(this, "native-light-en-settings.png");

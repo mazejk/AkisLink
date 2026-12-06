@@ -1,7 +1,8 @@
 param(
     [string]$OutputDirectory,
     [string]$Version,
-    [switch]$SelfContained
+    [switch]$SelfContained,
+    [switch]$BuildInstaller
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
@@ -38,3 +39,16 @@ $zipPath = Join-Path $OutputDirectory ("AkisLink-$Version-windows-native-x64.zip
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath, [IO.Compression.CompressionLevel]::Optimal, $false)
 Write-Output ("Native Windows bundle built: $zipPath")
+
+if ($BuildInstaller) {
+    $iscc = @('iscc.exe', 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe', 'C:\Program Files\Inno Setup 6\ISCC.exe') |
+        ForEach-Object { $c = Get-Command $_ -ErrorAction SilentlyContinue; if ($c) { $c.Source } elseif (Test-Path -LiteralPath $_) { $_ } } |
+        Select-Object -First 1
+    if (-not $iscc) {
+        throw 'Inno Setup 6 (ISCC.exe) was not found. Install Inno Setup 6 or omit -BuildInstaller.'
+    }
+    $issPath = Join-Path $PSScriptRoot 'AkisLink.iss'
+    & $iscc "/DAppVersion=$Version" "/DSourceDir=$stage" "/DOutputDir=$OutputDirectory" $issPath
+    if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compiler failed.' }
+    Write-Output ("Native Windows installer built in: $OutputDirectory")
+}

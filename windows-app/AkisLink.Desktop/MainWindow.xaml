@@ -233,6 +233,16 @@
                                         <TextBlock x:Name="StatusText" FontSize="22"/>
                                         <TextBlock x:Name="HintText" FontSize="14"/>
                                         <TextBlock x:Name="TelemetryText" FontSize="13" Foreground="{DynamicResource Muted}" Visibility="Collapsed"/>
+                                        <Border x:Name="SparklineBorder" Background="{DynamicResource Field}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,0,10" Visibility="Collapsed">
+                                            <Grid Height="56">
+                                                <Canvas x:Name="SparklineCanvas" ClipToBounds="True" SizeChanged="SparklineCanvas_SizeChanged">
+                                                    <Polyline x:Name="DownloadLine" Stroke="#31BDE6" StrokeThickness="2" StrokeLineJoin="Round"/>
+                                                    <Polyline x:Name="UploadLine" Stroke="#4ADE80" StrokeThickness="1.5" StrokeLineJoin="Round"/>
+                                                </Canvas>
+                                                <TextBlock x:Name="SparklineLegendText" HorizontalAlignment="Left" VerticalAlignment="Top" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0"/>
+                                                <TextBlock x:Name="SparklinePeakText" HorizontalAlignment="Right" VerticalAlignment="Top" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0"/>
+                                            </Grid>
+                                        </Border>
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,6">
                                             <Button x:Name="WifiModeBtn" MinWidth="150" Click="WifiModeBtn_Click"/>
                                             <Button x:Name="UsbModeBtn" MinWidth="180" Click="UsbModeBtn_Click"/>
@@ -273,6 +283,8 @@
                                             <Button x:Name="ThemeDarkBtn" Click="ThemeDarkBtn_Click"/>
                                         </StackPanel>
                                         <CheckBox x:Name="MinimizeToTrayCheck" Checked="MinimizeToTrayCheck_Changed" Unchecked="MinimizeToTrayCheck_Changed"/>
+                                        <CheckBox x:Name="StartWithWindowsCheck" Checked="StartWithWindowsCheck_Changed" Unchecked="StartWithWindowsCheck_Changed"/>
+                                        <CheckBox x:Name="AutoConnectCheck" Checked="AutoConnectCheck_Changed" Unchecked="AutoConnectCheck_Changed"/>
                                     </StackPanel>
                                 </Border>
 
@@ -284,6 +296,20 @@
                                             <Button x:Name="InstallServiceBtn" Click="InstallServiceBtn_Click"/>
                                             <Button x:Name="UninstallServiceBtn" Click="UninstallServiceBtn_Click"/>
                                         </StackPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Background="{DynamicResource Surface}" CornerRadius="12" Padding="18" Margin="0,4,0,16">
+                                    <StackPanel>
+                                        <TextBlock x:Name="GuardsUpdatesTitle" FontSize="17"/>
+                                        <TextBlock x:Name="DataLimitLabel" FontSize="12"/>
+                                        <ComboBox x:Name="DataLimitCombo" SelectionChanged="DataLimitCombo_SelectionChanged"/>
+                                        <CheckBox x:Name="AutoDisconnectLimitCheck" Checked="AutoDisconnectLimitCheck_Changed" Unchecked="AutoDisconnectLimitCheck_Changed"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                            <Button x:Name="CheckUpdatesBtn" Click="CheckUpdatesBtn_Click"/>
+                                            <Button x:Name="OpenReleaseBtn" Visibility="Collapsed" Click="OpenReleaseBtn_Click"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="UpdateStatusText" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,4,0,0"/>
                                     </StackPanel>
                                 </Border>
 
@@ -340,6 +366,7 @@
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="CopyReportBtn" Click="CopyReportBtn_Click"/>
                                     <Button x:Name="CopyProxyBtn" Click="CopyProxyBtn_Click"/>
+                                    <Button x:Name="CopyHttpProxyBtn" Click="CopyHttpProxyBtn_Click"/>
                                     <Button x:Name="OpenLogBtn" Click="OpenLogBtn_Click"/>
                                 </StackPanel>
                                 <TextBlock x:Name="DiagNote" FontSize="12" Foreground="{DynamicResource Muted}"/>

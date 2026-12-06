@@ -20,6 +20,7 @@ internal static class Program
         Run("SingBoxConfigBuilder Wi-Fi + DataSaver + BypassApps + Custom Hostname DoH", TestSingBoxWifiConfig);
         Run("SingBoxConfigBuilder USB udp_over_tcp v2 + Custom IP DoH + IPv6 + QUIC", TestSingBoxUsbConfig);
         Run("Localization covers all error codes in EN and TR", TestLocalization);
+        Run("UpdateChecker semantic version comparison & release JSON parsing", TestUpdateChecker);
         await RunAsync("TelemetryClient loopback HTTP + Bearer auth", TestTelemetryLoopbackAsync);
         await RunAsync("Named Pipe RPC round-trip (PipeServer <-> PipeClient)", TestNamedPipeRpcAsync);
 
@@ -177,7 +178,7 @@ internal static class Program
         {
             "CLIENT_ALREADY_RUNNING", "WIFI_TIMEOUT", "ADB_MISSING", "USB_NO_DEVICE",
             "PHONE_UNREACHABLE", "PHONE_NOT_READY", "SSID_INVALID", "ENGINE_MISSING",
-            "START_DENIED", "ENGINE_EXIT", "UNKNOWN"
+            "START_DENIED", "ENGINE_EXIT", "DATA_LIMIT", "UNKNOWN"
         };
         foreach (string code in codes)
         {
@@ -185,6 +186,27 @@ internal static class Program
             string tr = Strings.RecoveryMessage("tr", code);
             Assert(!string.IsNullOrWhiteSpace(en) && !string.IsNullOrWhiteSpace(tr) && en != tr, $"Bilingual message failed for {code}");
         }
+    }
+
+    private static void TestUpdateChecker()
+    {
+        Assert(UpdateChecker.CompareVersions("2.0.0-preview.2", "2.0.0-preview.3") < 0, "preview.2 should be older than preview.3");
+        Assert(UpdateChecker.CompareVersions("2.0.0-preview.2", "2.0.0-preview.10") < 0, "preview.2 should be older than preview.10");
+        Assert(UpdateChecker.CompareVersions("2.0.0-preview.3", "2.0.0") < 0, "prerelease should be older than stable");
+        Assert(UpdateChecker.CompareVersions("2.0.0", "2.0.0") == 0, "equal versions should return 0");
+        Assert(UpdateChecker.CompareVersions("2.1.0", "2.0.9") > 0, "2.1.0 should be newer than 2.0.9");
+
+        var newer = UpdateChecker.ParseReleaseJson("2.0.0-preview.3",
+            "{\"tag_name\":\"v2.0.0\",\"html_url\":\"https://github.com/mazejk/AkisLink/releases/tag/v2.0.0\"}");
+        Assert(newer.Success && newer.UpdateAvailable && newer.LatestVersion == "2.0.0", "Failed to detect newer stable release");
+
+        var same = UpdateChecker.ParseReleaseJson("2.0.0-preview.3",
+            "{\"tag_name\":\"v2.0.0-preview.3\",\"html_url\":\"https://github.com/mazejk/AkisLink/releases/tag/v2.0.0-preview.3\"}");
+        Assert(same.Success && !same.UpdateAvailable, "Same version should not flag update");
+
+        var badUrl = UpdateChecker.ParseReleaseJson("1.0.0",
+            "{\"tag_name\":\"v2.0.0\",\"html_url\":\"javascript:alert(1)\"}");
+        Assert(badUrl.Success && badUrl.ReleaseUrl == "https://github.com/mazejk/AkisLink/releases", "Non-HTTPS release URL was not sanitized");
     }
 
     private static async Task TestTelemetryLoopbackAsync()

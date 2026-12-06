@@ -37,6 +37,9 @@ public static class Strings
         "ENGINE_EXIT" => T(lang,
             "The routing engine stopped unexpectedly. Retry or inspect the technical log if it repeats.",
             "Yönlendirme motoru beklenmedik şekilde durdu. Tekrar deneyin veya tekrarlanırsa teknik günlüğü inceleyin."),
+        "DATA_LIMIT" => T(lang,
+            "Disconnected automatically because the session data limit in Settings was reached.",
+            "Ayarlar'daki oturum veri sınırına ulaşıldığı için bağlantı otomatik kesildi."),
         _ => T(lang,
             "Connection stopped. Check your phone sharing, mobile data, and permissions, then retry.",
             "Bağlantı durdu. Telefon paylaşımını, mobil veriyi ve izinleri kontrol edip tekrar deneyin.")

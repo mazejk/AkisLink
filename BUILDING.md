@@ -60,4 +60,9 @@ windows\Connect-Hotspot.ps1 -CheckOnly -DnsPreset cloudflare -BypassLan -Mtu 140
 
 ## Release Snapshot
 
+To build a portable native Windows ZIP + optional Inno Setup 6 installer (`AkisLink-<version>-setup-x64.exe` with optional Background Service & Windows auto-start tasks):
+```powershell
+packaging\Build-WindowsNative.ps1 -SelfContained -BuildInstaller
+```
+
 After both binaries and the matching `sing-box` source archive are available, run `packaging/Save-ReleaseSnapshot.ps1` (pass `-VendorSourcePath` if the `sing-box` source ZIP is outside `releases/` or `.tools/`). Increment `version.json` before creating a new release; the script refuses to overwrite an existing `Source.zip`.
