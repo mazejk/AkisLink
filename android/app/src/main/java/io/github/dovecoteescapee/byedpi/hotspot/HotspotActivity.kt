@@ -130,7 +130,10 @@ class HotspotActivity : Activity() {
             }
         }
         if (state == null && BuildConfig.DEBUG && intent.getBooleanExtra("test_start", false)) {
-            draftMode = if (intent.getBooleanExtra("usb", false)) 1 else if (intent.getBooleanExtra("borrow_group", false)) 2 else 0
+            draftMode = if (intent.getBooleanExtra("usb", false)) 1
+                else if (intent.getBooleanExtra("usb_rndis", false)) 2
+                else if (intent.getBooleanExtra("borrow_group", false)) 3
+                else 0
             draftStrategy = intent.getIntExtra("strategy", HotspotConfig.STRATEGY_DIRECT).coerceIn(0, HotspotConfig.MAX_STRATEGY)
             draftBypass = draftStrategy != HotspotConfig.STRATEGY_DIRECT
             buildScreen(); handler.post { startSharing() }
@@ -140,7 +143,7 @@ class HotspotActivity : Activity() {
         val saved = settings.config
         draftName = saved.name.removePrefix("DIRECT-AL-").removePrefix("DIRECT-SW-"); draftPassword = saved.password
         draftBand = saved.band; draftStrategy = saved.strategy; draftBypass = saved.bypass; draftCustomArgs = saved.customArgs
-        draftMode = if (settings.usbMode) 1 else 0
+        draftMode = settings.transportMode
         draftUpstream = saved.upstream; draftHttpProxy = saved.httpProxy
         draftMinBattery = saved.minBatteryPercent; draftDataLimitMb = saved.dataLimitMb
         draftIdleMinutes = saved.idleTimeoutMinutes
@@ -482,13 +485,25 @@ class HotspotActivity : Activity() {
             if (HotspotService.isActive) startService(Intent(this, HotspotService::class.java).setAction("STOP")) else startSharing()
         }
         val transportRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, dp(4)) }; connection.addView(transportRow)
-        button(transportRow, t("Wi-Fi Hotspot", "Wi-Fi Erişim Noktası"), selected = draftMode != 1) {
-            captureDraft(); draftMode = 0; settings.usbMode = false; buildScreen()
-        }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) }
-        button(transportRow, t("USB Cable", "USB Kablo"), selected = draftMode == 1) {
-            captureDraft(); draftMode = 1; settings.usbMode = true; buildScreen()
-        }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4) }
-        label(connection, t("Wi-Fi works wirelessly; USB Cable shares full TCP + UDP while charging (requires USB debugging on the phone).", "Wi-Fi kablosuz çalışır; USB Kablo şarj ederken tam TCP + UDP paylaşır (telefonda USB hata ayıklama gerekir)."), 13f)
+        button(transportRow, t("Wi-Fi", "Wi-Fi"), selected = draftMode == 0 || draftMode == 3) {
+            captureDraft(); draftMode = 0; settings.transportMode = 0; buildScreen()
+        }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(3) }
+        button(transportRow, t("USB Direct", "USB Doğrudan"), selected = draftMode == 2) {
+            captureDraft(); draftMode = 2; settings.transportMode = 2; buildScreen()
+        }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(3); rightMargin = dp(3) }
+        button(transportRow, t("USB ADB", "USB ADB"), selected = draftMode == 1) {
+            captureDraft(); draftMode = 1; settings.transportMode = 1; buildScreen()
+        }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(3) }
+        if (draftMode == 2) {
+            button(connection, t("Open phone USB Tethering settings", "Telefon USB İnternet Paylaşımı ayarlarını aç")) {
+                runCatching { startActivity(Intent("android.settings.TETHER_SETTINGS")) }
+                    .onFailure {
+                        runCatching { startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) }
+                            .onFailure { toast(t("Open Settings → Network & internet → Hotspot & tethering → USB tethering.", "Ayarlar → Ağ ve internet → Erişim noktası ve internet paylaşımı → USB internet paylaşımı'nı açın.")) }
+                    }
+            }
+        }
+        label(connection, t("Wi-Fi works wirelessly. USB Direct uses native USB Tethering (max speed, zero ADB/debugging). USB ADB works even if your carrier hides USB Tethering.", "Wi-Fi kablosuz çalışır. USB Doğrudan yerel USB paylaşımını kullanır (en yüksek hız, ADB gerekmez). USB ADB, operatör USB paylaşımını gizlese bile çalışır."), 13f, muted = true)
         val presetCard = card(home)
         label(presetCard, t("Preset", "Ön ayar"), 19f)
         val initialPreset = HotspotConfig("DIRECT-AL-$draftName", draftPassword, draftBand, draftStrategy, draftBypass, draftCustomArgs).preset
@@ -600,7 +615,12 @@ class HotspotActivity : Activity() {
         updateCustomArgsVisibility()
         label(advanced, t("OOB and Smart Auto OOB are recommended when bypass is needed. Do not pass --ip or --port in Custom CLI.", "Engel aşma gerektiğinde OOB ve Akıllı Otomatik OOB önerilir. Özel CLI içinde --ip veya --port kullanmayın."), 13f)
         label(advanced, t("Connection mode", "Bağlantı modu"))
-        mode = spinner(advanced, arrayOf(t("Wi-Fi hotspot • wireless", "Wi-Fi erişim noktası • kablosuz"), t("USB cable • full TCP + UDP (USB debugging)", "USB kablo • tam TCP + UDP (USB hata ayıklama)"), t("Existing group • diagnostic", "Mevcut grup • tanılama")), draftMode)
+        mode = spinner(advanced, arrayOf(
+            t("Wi-Fi hotspot • wireless", "Wi-Fi erişim noktası • kablosuz"),
+            t("USB ADB • full TCP + UDP (USB debugging)", "USB ADB • tam TCP + UDP (USB hata ayıklama)"),
+            t("USB Direct (No ADB) • native USB Tethering (fastest)", "USB Doğrudan (ADB'siz) • yerel USB paylaşımı (en hızlı)"),
+            t("Existing group • diagnostic", "Mevcut grup • tanılama")
+        ), draftMode.coerceIn(0, 3))
         label(advanced, t("USB cable mode uses UDP-over-TCP over ADB for full browsing, voice, and gaming while charging. IPv6 is configured on the PC and needs actual cellular support.", "USB kablo modu şarj ederken tam gezinme, ses ve oyun için ADB üzerinden UDP-over-TCP kullanır. IPv6 PC'de ayarlanır ve gerçek mobil ağ desteği gerektirir."), 13f)
         pending = label(root, "", 14f)
         button(settingsPage, t("Save for next start", "Sonraki başlatma için kaydet")) { if (saveSettings()) toast(t("Saved. Applies on the next hotspot start.", "Kaydedildi. Sonraki erişim noktası başlatmasında uygulanır.")) }
@@ -665,18 +685,32 @@ class HotspotActivity : Activity() {
         HotspotService.refreshStats()
         val session = HotspotService.sessionState
         status.text = HotspotText.phase(settings.language, session.phase)
-        action.text = if (HotspotService.isActive) t("Stop sharing", "Paylaşımı durdur") else if (draftMode == 1) t("Start USB sharing", "USB paylaşımını başlat") else t("Start hotspot", "Erişim noktasını başlat")
+        action.text = if (HotspotService.isActive) t("Stop sharing", "Paylaşımı durdur")
+            else if (draftMode == 2) t("Start USB Direct sharing", "USB Doğrudan paylaşımı başlat")
+            else if (draftMode == 1) t("Start USB ADB sharing", "USB ADB paylaşımını başlat")
+            else t("Start hotspot", "Erişim noktasını başlat")
         action.isEnabled = session.phase != SessionPhase.STOPPING
         details.text = if (HotspotService.isActive) {
-            if (HotspotService.isUsbMode) t("USB Cable ready (TCP + UDP on localhost:1080)\nConnect your USB cable to the PC and select USB Cable in AkisLink.", "USB Kablo hazır (localhost:1080 üzerinde TCP + UDP)\nUSB kablosunu PC'ye takın ve AkisLink'te USB Kablo modunu seçip Bağlan'a tıklayın.")
-            else "${HotspotService.hotspotName}\n" + t("Join this network on the PC, then click Connect there.", "PC'den bu ağa bağlanın, ardından orada Bağlan'a tıklayın.")
+            when {
+                HotspotService.isUsbMode -> t("USB ADB ready (TCP + UDP on localhost:1080)\nConnect your USB cable to the PC and choose USB Cable (ADB) in AkisLink.", "USB ADB hazır (localhost:1080 üzerinde TCP + UDP)\nUSB kablosunu PC'ye takın ve AkisLink'te USB Kablo (ADB) seçip Bağlan'a tıklayın.")
+                HotspotService.isUsbRndisMode -> t("USB Direct ready on ${HotspotService.proxyAddress}:1080\nSelect USB Direct (No ADB) in AkisLink on Windows and click Connect.", "USB Doğrudan ${HotspotService.proxyAddress}:1080 üzerinde hazır\nWindows'ta AkisLink içinde USB Doğrudan (ADB'siz) seçip Bağlan'a tıklayın.")
+                else -> "${HotspotService.hotspotName}\n" + t("Join this network on the PC, then click Connect there.", "PC'den bu ağa bağlanın, ardından orada Bağlan'a tıklayın.")
+            }
+        } else if (draftMode == 2) {
+            t("USB Direct (No ADB): plug in USB, enable Android USB Tethering, tap Start here, then choose USB Direct on Windows.", "USB Doğrudan (ADB'siz): USB'yi takın, Android USB İnternet Paylaşımı'nı açın, buradan Başlat'a dokunun ve Windows'ta USB Doğrudan'ı seçin.")
         } else if (draftMode == 1) {
-            t("USB Cable mode: enable USB debugging, start sharing here, then connect in USB Cable mode on the PC.", "USB Kablo modu: USB hata ayıklamayı açın, buradan paylaşımı başlatın ve PC'de USB Kablo modunda bağlanın.")
+            t("USB ADB mode: enable USB debugging, start sharing here, then connect in USB Cable (ADB) mode on the PC.", "USB ADB modu: USB hata ayıklamayı açın, buradan paylaşımı başlatın ve PC'de USB Kablo (ADB) modunda bağlanın.")
         } else t("Start sharing, join its Wi-Fi on the PC, then connect in the Windows app.", "Paylaşımı başlatın, PC'den Wi-Fi ağına katılın ve Windows uygulamasından bağlanın.")
         if (HotspotService.isActive) {
-            val linkText = if (HotspotService.isUsbMode) "USB (TCP + UDP)" else {
-                val freqText = if (HotspotService.actualFrequency > 0) "${HotspotService.actualFrequency} MHz" else t("pending", "bekleniyor")
-                t("Devices: ${HotspotService.connectedClients} • Band: $freqText", "Cihaz: ${HotspotService.connectedClients} • Bant: $freqText")
+            val linkText = when {
+                HotspotService.isUsbMode -> "USB ADB (TCP + UDP)"
+                HotspotService.isUsbRndisMode -> "USB Direct (${HotspotService.proxyAddress})"
+                else -> {
+                    val freqText = if (HotspotService.actualFrequency > 0) "${HotspotService.actualFrequency} MHz" else t("pending", "bekleniyor")
+                    val names = HotspotService.connectedClientNames
+                    val namesSuffix = if (names.isNotEmpty()) " (${names.joinToString(", ")})" else ""
+                    t("Devices: ${HotspotService.connectedClients}$namesSuffix • Band: $freqText", "Cihaz: ${HotspotService.connectedClients}$namesSuffix • Bant: $freqText")
+                }
             }
             stats.visibility = View.VISIBLE
             stats.text = "$linkText • " + t(
@@ -759,7 +793,7 @@ class HotspotActivity : Activity() {
         if (!saveSettings()) return
         val wifiPermission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
         val required = mutableListOf<String>()
-        if (mode.selectedItemPosition != 1) {
+        if (mode.selectedItemPosition != 1 && mode.selectedItemPosition != 2) {
             required += wifiPermission
             if (Build.VERSION.SDK_INT < 33) required += Manifest.permission.ACCESS_COARSE_LOCATION
         }
@@ -777,7 +811,9 @@ class HotspotActivity : Activity() {
     private fun launchService() {
         try {
             startForegroundService(Intent(this, HotspotService::class.java).setAction("START")
-                .putExtra("usb", mode.selectedItemPosition == 1).putExtra("borrow_group", mode.selectedItemPosition == 2)
+                .putExtra("usb", mode.selectedItemPosition == 1)
+                .putExtra("usb_rndis", mode.selectedItemPosition == 2)
+                .putExtra("borrow_group", mode.selectedItemPosition == 3)
                 .putExtra("strategy", if (bypass.isChecked) strategy.selectedItemPosition else HotspotConfig.STRATEGY_DIRECT)
                 .putExtra("bypass", bypass.isChecked)
                 .putExtra("custom_args", customArgs.text.toString().trim())
@@ -794,7 +830,7 @@ class HotspotActivity : Activity() {
         if (code != 7) return
         if (permissions.contains(Manifest.permission.POST_NOTIFICATIONS)) getSharedPreferences("hotspot", MODE_PRIVATE).edit().putBoolean("notificationsAsked", true).apply()
         val wifi = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
-        if (mode.selectedItemPosition == 1 || checkSelfPermission(wifi) == PackageManager.PERMISSION_GRANTED) launchService()
+        if (mode.selectedItemPosition == 1 || mode.selectedItemPosition == 2 || checkSelfPermission(wifi) == PackageManager.PERMISSION_GRANTED) launchService()
         else { error.text = HotspotText.error(settings.language, "WIFI_PERMISSION"); toast(error.text.toString()) }
     }
     override fun onSaveInstanceState(outState: Bundle) {

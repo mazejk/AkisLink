@@ -32,7 +32,9 @@ class HotspotService : LifecycleService() {
         @Volatile var appliedConfig: HotspotConfig? = null
         @Volatile var actualFrequency = 0
         @Volatile var connectedClients = 0
+        @Volatile var connectedClientNames: List<String> = emptyList()
         @Volatile var isUsbMode = false
+        @Volatile var isUsbRndisMode = false
         @Volatile var sessionStartMs = 0L
         @Volatile var sessionRxBytes = 0L
         @Volatile var sessionTxBytes = 0L
@@ -77,6 +79,9 @@ class HotspotService : LifecycleService() {
     private var stopping = false
     private var epoch = 0
     private var usb = false
+    private var usbRndis = false
+    private var usbRndisIfaceName = ""
+    private var usbRndisMissingStreak = 0
     private var borrowGroup = false
     private var strategy = HotspotConfig.STRATEGY_DIRECT
     private var bypass = false
@@ -118,11 +123,24 @@ class HotspotService : LifecycleService() {
     private fun startSafetyGuards(session: Int) {
         stopSafetyGuards()
         idleSinceMs = 0L
-        if (minBatteryPercent <= 0 && dataLimitMb <= 0 && (idleTimeoutMinutes <= 0 || usb)) return
+        usbRndisMissingStreak = 0
+        if (minBatteryPercent <= 0 && dataLimitMb <= 0 && (idleTimeoutMinutes <= 0 || usb || usbRndis) && !usbRndis) return
         val task = object : Runnable {
             override fun run() {
                 if (!active || session != epoch) return
-                if (minBatteryPercent > 0 && !usb) {
+                if (usbRndis) {
+                    val live = UsbInterfaceDetector.findActiveUsbTetherInterface()
+                    if (live == null) {
+                        usbRndisMissingStreak++
+                        if (usbRndisMissingStreak >= 3) {
+                            fail("USB_TETHER_LOST", usbRndisIfaceName)
+                            return
+                        }
+                    } else {
+                        usbRndisMissingStreak = 0
+                    }
+                }
+                if (minBatteryPercent > 0 && !usb && !usbRndis) {
                     val batt = runCatching { registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
                     if (batt != null) {
                         val level = batt.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -145,7 +163,7 @@ class HotspotService : LifecycleService() {
                         return
                     }
                 }
-                if (idleTimeoutMinutes > 0 && !usb) {
+                if (idleTimeoutMinutes > 0 && !usb && !usbRndis) {
                     refreshGroupClients(session)
                     if (connectedClients == 0) {
                         val now = SystemClock.elapsedRealtime()
@@ -166,7 +184,7 @@ class HotspotService : LifecycleService() {
     }
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (!active || usb || (!ownsGroup && !borrowGroup)) return
+            if (!active || usb || usbRndis || (!ownsGroup && !borrowGroup)) return
             if (intent?.action == WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION) {
                 val session = epoch
                 channel?.let { ch -> p2p?.requestConnectionInfo(ch) { info ->
@@ -202,14 +220,17 @@ class HotspotService : LifecycleService() {
         val savedConfig = HotspotSettings(this).config
         appliedConfig = savedConfig
         mobileIpv6Available = false; actualFrequency = 0; proxyAddress = ""; httpProxyAddress = ""
-        connectedClients = 0; sessionRxBytes = 0L; sessionTxBytes = 0L
+        connectedClients = 0; connectedClientNames = emptyList(); sessionRxBytes = 0L; sessionTxBytes = 0L
         sessionStartMs = SystemClock.elapsedRealtime()
         val uid = Process.myUid()
         baseRxBytes = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
         baseTxBytes = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
         val session = ++epoch
         usb = intent.getBooleanExtra("usb", false)
+        usbRndis = intent.getBooleanExtra("usb_rndis", false) && !usb
         isUsbMode = usb
+        isUsbRndisMode = usbRndis
+        usbRndisIfaceName = ""
         borrowGroup = intent.getBooleanExtra("borrow_group", false)
         strategy = intent.getIntExtra("strategy", savedConfig.strategy).coerceIn(0, HotspotConfig.MAX_STRATEGY)
         bypass = intent.getBooleanExtra("bypass", strategy != HotspotConfig.STRATEGY_DIRECT)
@@ -251,6 +272,15 @@ class HotspotService : LifecycleService() {
                     }
                     if (previous != null) return@post
                     if (usb) startProxy("127.0.0.1", "USB cable sharing (TCP + UDP): localhost:$PORT", session)
+                    else if (usbRndis) {
+                        val iface = UsbInterfaceDetector.findActiveUsbTetherInterface()
+                        if (iface == null) {
+                            fail("USB_TETHER_OFF")
+                            return@post
+                        }
+                        usbRndisIfaceName = iface.interfaceName
+                        startProxy(iface.ipv4Address, "USB Direct (${iface.interfaceName}): ${iface.ipv4Address}:$PORT", session)
+                    }
                     else createGroup(session)
                 }
             }
@@ -333,7 +363,9 @@ class HotspotService : LifecycleService() {
         runCatching {
             manager.requestGroupInfo(ch) { group ->
                 if (active && session == epoch && group != null) {
-                    connectedClients = group.clientList?.size ?: 0
+                    val clients = group.clientList
+                    connectedClients = clients?.size ?: 0
+                    connectedClientNames = clients?.map { it.deviceName.ifBlank { "Device" } } ?: emptyList()
                     if (group.frequency > 0) actualFrequency = group.frequency
                 }
             }
@@ -419,7 +451,9 @@ class HotspotService : LifecycleService() {
                 hotspotName = group.networkName
                 hotspotPassword = group.passphrase ?: password
                 actualFrequency = group.frequency
-                connectedClients = group.clientList?.size ?: 0
+                val clients = group.clientList
+                connectedClients = clients?.size ?: 0
+                connectedClientNames = clients?.map { it.deviceName.ifBlank { "Device" } } ?: emptyList()
                 startProxy(address, "Network: ${group.networkName}\n" +
                     "SOCKS5: $address:$PORT\nTCP + UDP via mobile data", session)
             } } catch (e: SecurityException) { fail("WIFI_PERMISSION") }
@@ -459,7 +493,7 @@ class HotspotService : LifecycleService() {
                 }
                 cpuLock = getSystemService(PowerManager::class.java)
                     .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AkisLink:Sharing").apply { acquire() }
-                if (!usb) {
+                if (!usb && !usbRndis) {
                     val wifiManager = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
                     wifiLock = wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "AkisLink:WiFi")
                         .apply { acquire() }
@@ -509,8 +543,8 @@ class HotspotService : LifecycleService() {
                 engine.setUseDefaultRoute(false)
                 engine.setMobileNetwork(0)
             }
-            worker = null; proxy = null; network = null; isUsbMode = false
-            connectedClients = 0; sessionStartMs = 0L; baseRxBytes = -1L; baseTxBytes = -1L
+            worker = null; proxy = null; network = null; isUsbMode = false; isUsbRndisMode = false
+            connectedClients = 0; connectedClientNames = emptyList(); sessionStartMs = 0L; baseRxBytes = -1L; baseTxBytes = -1L
             cpuLock?.let { if (it.isHeld) it.release() }; cpuLock = null
             wifiLock?.let { if (it.isHeld) it.release() }; wifiLock = null
             if (ownsGroup || groupRequested) channel?.let { ch -> p2p?.removeGroup(ch, null) }
@@ -537,7 +571,7 @@ class HotspotService : LifecycleService() {
             proxy?.let { runCatching { it.stopProxy() } }
             worker?.join()
         }
-        isUsbMode = false
+        isUsbMode = false; isUsbRndisMode = false; connectedClientNames = emptyList()
         runCatching { unregisterReceiver(receiver) }
         callback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }
         cpuLock?.let { if (it.isHeld) it.release() }

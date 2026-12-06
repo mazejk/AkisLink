@@ -40,8 +40,10 @@ class HotspotAutomationReceiver : BroadcastReceiver() {
 
         if (action == ACTION_START || action == ACTION_TOGGLE) {
             if (HotspotService.isActive) return
-            val useUsb = intent.getBooleanExtra("usb", settings.usbMode)
-            if (!useUsb) {
+            val tMode = settings.transportMode
+            val useUsb = intent.getBooleanExtra("usb", tMode == 1)
+            val useUsbRndis = intent.getBooleanExtra("usb_rndis", tMode == 2) && !useUsb
+            if (!useUsb && !useUsbRndis) {
                 val wifiPerm = if (Build.VERSION.SDK_INT >= 33) {
                     Manifest.permission.NEARBY_WIFI_DEVICES
                 } else {
@@ -56,6 +58,7 @@ class HotspotAutomationReceiver : BroadcastReceiver() {
             val startIntent = Intent(context, HotspotService::class.java)
                 .setAction("START")
                 .putExtra("usb", useUsb)
+                .putExtra("usb_rndis", useUsbRndis)
                 .putExtra("borrow_group", false)
                 .putExtra("strategy", if (config.bypass) config.strategy else HotspotConfig.STRATEGY_DIRECT)
                 .putExtra("bypass", config.bypass)

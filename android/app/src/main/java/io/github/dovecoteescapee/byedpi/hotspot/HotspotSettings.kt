@@ -29,9 +29,15 @@ class HotspotSettings(context: Context) {
     var theme: Int
         get() = prefs.getInt("theme", 0).coerceIn(0, 2)
         set(value) { prefs.edit().putInt("theme", value.coerceIn(0, 2)).apply() }
+    var transportMode: Int
+        get() = prefs.getInt("transportMode", if (prefs.getBoolean("usbMode", false)) 1 else 0).coerceIn(0, 2)
+        set(value) {
+            val clean = value.coerceIn(0, 2)
+            prefs.edit().putInt("transportMode", clean).putBoolean("usbMode", clean == 1).apply()
+        }
     var usbMode: Boolean
-        get() = prefs.getBoolean("usbMode", false)
-        set(value) { prefs.edit().putBoolean("usbMode", value).apply() }
+        get() = transportMode == 1
+        set(value) { transportMode = if (value) 1 else 0 }
     val config: HotspotConfig get() = HotspotConfig(
         name, password, band, strategy, bypass, customArgs,
         upstream, httpProxy, minBatteryPercent, dataLimitMb, idleTimeoutMinutes

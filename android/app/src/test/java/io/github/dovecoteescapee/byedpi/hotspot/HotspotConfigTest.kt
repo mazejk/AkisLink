@@ -116,6 +116,7 @@ class HotspotConfigTest {
         val codes = listOf(
             "WIFI_LOST", "WIFI_OFF", "MOBILE_LOST", "MOBILE_UNAVAILABLE", "MOBILE_REQUEST",
             "UPSTREAM_WIFI_UNAVAILABLE", "UPSTREAM_VPN_UNAVAILABLE", "BATTERY_LOW", "DATA_LIMIT", "IDLE_TIMEOUT",
+            "USB_TETHER_OFF", "USB_TETHER_LOST",
             "WIFI_PERMISSION", "WIFI_UNSUPPORTED", "WIFI_INIT", "WIFI_SERVICE",
             "GROUP_CONFLICT", "NO_GROUP", "GROUP_TIMEOUT", "GROUP_BAND", "GROUP_CREATE",
             "ENGINE_EXIT", "ENGINE_START", "UNKNOWN"
@@ -219,5 +220,20 @@ class HotspotConfigTest {
         assertTrue(runCatching { working.copy(minBatteryPercent = 80).validate() }.isFailure)
         assertTrue(runCatching { working.copy(dataLimitMb = -1).validate() }.isFailure)
         assertTrue(runCatching { working.copy(idleTimeoutMinutes = 9999).validate() }.isFailure)
+    }
+
+    @Test fun usbInterfaceDetectorRecognizesRndisAndPrivateIpv4() {
+        assertTrue(UsbInterfaceDetector.isUsbTetherInterfaceName("rndis0"))
+        assertTrue(UsbInterfaceDetector.isUsbTetherInterfaceName("ncm0"))
+        assertTrue(UsbInterfaceDetector.isUsbTetherInterfaceName("usb0"))
+        assertFalse(UsbInterfaceDetector.isUsbTetherInterfaceName("rmnet_data0"))
+        assertFalse(UsbInterfaceDetector.isUsbTetherInterfaceName("wlan0"))
+        assertFalse(UsbInterfaceDetector.isUsbTetherInterfaceName("p2p-wlan0-0"))
+
+        assertTrue(UsbInterfaceDetector.isPrivateIpv4("192.168.42.129"))
+        assertTrue(UsbInterfaceDetector.isPrivateIpv4("10.0.0.1"))
+        assertTrue(UsbInterfaceDetector.isPrivateIpv4("172.16.0.1"))
+        assertFalse(UsbInterfaceDetector.isPrivateIpv4("8.8.8.8"))
+        assertFalse(UsbInterfaceDetector.isPrivateIpv4("127.0.0.1"))
     }
 }

@@ -33,8 +33,10 @@ class HotspotTileService : TileService() {
             return
         }
         val settings = HotspotSettings(this)
-        val useUsb = settings.usbMode
-        if (!useUsb) {
+        val tMode = settings.transportMode
+        val useUsb = tMode == 1
+        val useUsbRndis = tMode == 2
+        if (!useUsb && !useUsbRndis) {
             val wifiPermission = if (Build.VERSION.SDK_INT >= 33) {
                 Manifest.permission.NEARBY_WIFI_DEVICES
             } else {
@@ -49,6 +51,7 @@ class HotspotTileService : TileService() {
         val startIntent = Intent(this, HotspotService::class.java)
             .setAction("START")
             .putExtra("usb", useUsb)
+            .putExtra("usb_rndis", useUsbRndis)
             .putExtra("borrow_group", false)
             .putExtra("strategy", if (config.bypass) config.strategy else HotspotConfig.STRATEGY_DIRECT)
             .putExtra("bypass", config.bypass)
@@ -89,8 +92,11 @@ class HotspotTileService : TileService() {
             else -> Tile.STATE_INACTIVE
         }
         tile.subtitle = if (HotspotService.isActive && phase == SessionPhase.READY) {
-            if (HotspotService.isUsbMode) HotspotText.text(settings.language, "USB cable (TCP + UDP)", "USB kablo (TCP + UDP)")
-            else HotspotService.hotspotName
+            when {
+                HotspotService.isUsbMode -> HotspotText.text(settings.language, "USB ADB (TCP + UDP)", "USB ADB (TCP + UDP)")
+                HotspotService.isUsbRndisMode -> HotspotText.text(settings.language, "USB Direct (No ADB)", "USB Doğrudan (ADB'siz)")
+                else -> HotspotService.hotspotName
+            }
         } else {
             HotspotText.phase(settings.language, phase)
         }
