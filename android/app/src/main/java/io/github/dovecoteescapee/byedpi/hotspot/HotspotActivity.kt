@@ -99,6 +99,7 @@ class HotspotActivity : Activity() {
         val saved = settings.config
         draftName = saved.name.removePrefix("DIRECT-AL-").removePrefix("DIRECT-SW-"); draftPassword = saved.password
         draftBand = saved.band; draftStrategy = saved.strategy; draftBypass = saved.bypass; draftCustomArgs = saved.customArgs
+        draftMode = if (settings.usbMode) 1 else 0
     }
     private fun captureDraft() {
         if (!::name.isInitialized) return
@@ -334,7 +335,14 @@ class HotspotActivity : Activity() {
         action = button(connection, "") {
             if (HotspotService.isActive) startService(Intent(this, HotspotService::class.java).setAction("STOP")) else startSharing()
         }
-        label(connection, t("Sharing uses your phone's mobile data. Tip: add the AkisLink tile to Android Quick Settings for 1-tap toggling.", "Paylaşım telefonunuzun mobil verisini kullanır. İpucu: tek dokunuşla açıp kapatmak için AkisLink karesini Android Hızlı Ayarlar'a ekleyin."), 13f)
+        val transportRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; connection.addView(transportRow)
+        button(transportRow, if (draftMode != 1) "✓ " + t("Wi-Fi Hotspot", "Wi-Fi Erişim Noktası") else t("Wi-Fi Hotspot", "Wi-Fi Erişim Noktası")) {
+            captureDraft(); draftMode = 0; settings.usbMode = false; buildScreen()
+        }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        button(transportRow, if (draftMode == 1) "✓ " + t("USB Cable", "USB Kablo") else t("USB Cable", "USB Kablo")) {
+            captureDraft(); draftMode = 1; settings.usbMode = true; buildScreen()
+        }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        label(connection, t("Wi-Fi works wirelessly; USB Cable shares full TCP + UDP while charging (requires USB debugging on the phone).", "Wi-Fi kablosuz çalışır; USB Kablo şarj ederken tam TCP + UDP paylaşır (telefonda USB hata ayıklama gerekir)."), 13f)
         val presetCard = card(home)
         label(presetCard, t("Preset", "Ön ayar"), 19f)
         val initialPreset = HotspotConfig("DIRECT-AL-$draftName", draftPassword, draftBand, draftStrategy, draftBypass, draftCustomArgs).preset
@@ -400,8 +408,8 @@ class HotspotActivity : Activity() {
         updateCustomArgsVisibility()
         label(advanced, t("OOB and Smart Auto OOB are recommended when bypass is needed. Do not pass --ip or --port in Custom CLI.", "Engel aşma gerektiğinde OOB ve Akıllı Otomatik OOB önerilir. Özel CLI içinde --ip veya --port kullanmayın."), 13f)
         label(advanced, t("Connection mode", "Bağlantı modu"))
-        mode = spinner(advanced, arrayOf(t("Wi-Fi hotspot • normal use", "Wi-Fi erişim noktası • normal kullanım"), t("USB debugging • TCP test only", "USB hata ayıklama • yalnızca TCP testi"), t("Existing group • diagnostic", "Mevcut grup • tanılama")), draftMode)
-        label(advanced, t("USB here is an ADB diagnostic, not a complete USB sharing feature. IPv6 is configured on the PC and needs actual cellular support.", "Buradaki USB bir ADB tanılamasıdır; tam USB paylaşımı değildir. IPv6 PC'de ayarlanır ve gerçek mobil ağ desteği gerektirir."), 13f)
+        mode = spinner(advanced, arrayOf(t("Wi-Fi hotspot • wireless", "Wi-Fi erişim noktası • kablosuz"), t("USB cable • full TCP + UDP (USB debugging)", "USB kablo • tam TCP + UDP (USB hata ayıklama)"), t("Existing group • diagnostic", "Mevcut grup • tanılama")), draftMode)
+        label(advanced, t("USB cable mode uses UDP-over-TCP over ADB for full browsing, voice, and gaming while charging. IPv6 is configured on the PC and needs actual cellular support.", "USB kablo modu şarj ederken tam gezinme, ses ve oyun için ADB üzerinden UDP-over-TCP kullanır. IPv6 PC'de ayarlanır ve gerçek mobil ağ desteği gerektirir."), 13f)
         pending = label(root, "", 14f)
         button(settingsPage, t("Save for next start", "Sonraki başlatma için kaydet")) { if (saveSettings()) toast(t("Saved. Applies on the next hotspot start.", "Kaydedildi. Sonraki erişim noktası başlatmasında uygulanır.")) }
         button(settingsPage, t("Discard unsaved edits", "Kaydedilmemiş değişiklikleri iptal et")) { loadSaved(); buildScreen() }
@@ -460,17 +468,23 @@ class HotspotActivity : Activity() {
         HotspotService.refreshStats()
         val session = HotspotService.sessionState
         status.text = HotspotText.phase(settings.language, session.phase)
-        action.text = if (HotspotService.isActive) t("Stop hotspot", "Erişim noktasını durdur") else t("Start hotspot", "Erişim noktasını başlat")
+        action.text = if (HotspotService.isActive) t("Stop sharing", "Paylaşımı durdur") else if (draftMode == 1) t("Start USB sharing", "USB paylaşımını başlat") else t("Start hotspot", "Erişim noktasını başlat")
         action.isEnabled = session.phase != SessionPhase.STOPPING
         details.text = if (HotspotService.isActive) {
-            "${HotspotService.hotspotName}\n" + t("Join this network on the PC, then click Connect there.", "PC'den bu ağa bağlanın, ardından orada Bağlan'a tıklayın.")
+            if (HotspotService.isUsbMode) t("USB Cable ready (TCP + UDP on localhost:1080)\nConnect your USB cable to the PC and select USB Cable in AkisLink.", "USB Kablo hazır (localhost:1080 üzerinde TCP + UDP)\nUSB kablosunu PC'ye takın ve AkisLink'te USB Kablo modunu seçip Bağlan'a tıklayın.")
+            else "${HotspotService.hotspotName}\n" + t("Join this network on the PC, then click Connect there.", "PC'den bu ağa bağlanın, ardından orada Bağlan'a tıklayın.")
+        } else if (draftMode == 1) {
+            t("USB Cable mode: enable USB debugging, start sharing here, then connect in USB Cable mode on the PC.", "USB Kablo modu: USB hata ayıklamayı açın, buradan paylaşımı başlatın ve PC'de USB Kablo modunda bağlanın.")
         } else t("Start sharing, join its Wi-Fi on the PC, then connect in the Windows app.", "Paylaşımı başlatın, PC'den Wi-Fi ağına katılın ve Windows uygulamasından bağlanın.")
         if (HotspotService.isActive) {
-            val freqText = if (HotspotService.actualFrequency > 0) "${HotspotService.actualFrequency} MHz" else t("pending", "bekleniyor")
+            val linkText = if (HotspotService.isUsbMode) "USB (TCP + UDP)" else {
+                val freqText = if (HotspotService.actualFrequency > 0) "${HotspotService.actualFrequency} MHz" else t("pending", "bekleniyor")
+                t("Devices: ${HotspotService.connectedClients} • Band: $freqText", "Cihaz: ${HotspotService.connectedClients} • Bant: $freqText")
+            }
             stats.visibility = View.VISIBLE
-            stats.text = t(
-                "Devices: ${HotspotService.connectedClients} • Band: $freqText • Session: ↓ ${HotspotConfig.formatBytes(HotspotService.sessionRxBytes)} ↑ ${HotspotConfig.formatBytes(HotspotService.sessionTxBytes)}",
-                "Cihaz: ${HotspotService.connectedClients} • Bant: $freqText • Oturum: ↓ ${HotspotConfig.formatBytes(HotspotService.sessionRxBytes)} ↑ ${HotspotConfig.formatBytes(HotspotService.sessionTxBytes)}"
+            stats.text = "$linkText • " + t(
+                "Session: ↓ ${HotspotConfig.formatBytes(HotspotService.sessionRxBytes)} ↑ ${HotspotConfig.formatBytes(HotspotService.sessionTxBytes)}",
+                "Oturum: ↓ ${HotspotConfig.formatBytes(HotspotService.sessionRxBytes)} ↑ ${HotspotConfig.formatBytes(HotspotService.sessionTxBytes)}"
             )
         } else {
             stats.visibility = View.GONE

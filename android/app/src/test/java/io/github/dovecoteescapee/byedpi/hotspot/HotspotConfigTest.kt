@@ -127,4 +127,43 @@ class HotspotConfigTest {
     @Test fun shellSplitParsesQuotedAndPlainFlags() {
         assertEquals(listOf("--auto", "torst,redirect", "--oob", "1"), shellSplit("--auto torst,redirect --oob '1'"))
     }
+
+    @Test fun uotCodecRoundTripsV2ConnectedAndUnconnectedPackets() {
+        // 1. V2 Request (isConnect=true, IPv4 1.1.1.1:53 via SOCKS ATYP=0x01)
+        val reqBytes = java.io.ByteArrayOutputStream()
+        val dnsIp = byteArrayOf(1, 1, 1, 1)
+        UotCodec.writeV2Request(reqBytes, UotCodec.V2Request(true, UotCodec.Endpoint("1.1.1.1", dnsIp, 53)))
+        val rawReq = reqBytes.toByteArray()
+        assertEquals(1, rawReq[0].toInt())
+        assertEquals(UotCodec.SOCKS_ATYP_IPV4, rawReq[1].toInt())
+        val parsedReq = UotCodec.readV2Request(java.io.DataInputStream(java.io.ByteArrayInputStream(rawReq)))
+        assertTrue(parsedReq.isConnect)
+        assertEquals("1.1.1.1", parsedReq.destination.host)
+        assertEquals(53, parsedReq.destination.port)
+
+        // 2. Connected packet frame (no address header, u16be length + payload)
+        val payload = "hello-udp".toByteArray(Charsets.US_ASCII)
+        val connFrame = UotCodec.encodePacketFrame(true, null, 0, payload, payload.size)
+        assertEquals(2 + payload.size, connFrame.size)
+        val decodedConn = UotCodec.readPacketFrame(java.io.DataInputStream(java.io.ByteArrayInputStream(connFrame)), true)
+        assertNull(decodedConn.destination)
+        assertArrayEquals(payload, decodedConn.payload)
+
+        // 3. Unconnected packet frame (UoT AddrParser ATYP=0x00 IPv4 + port + u16be length + payload)
+        val addr = java.net.InetAddress.getByAddress(byteArrayOf(8, 8, 8, 8))
+        val unconnFrame = UotCodec.encodePacketFrame(false, addr, 19302, payload, payload.size)
+        assertEquals(UotCodec.UOT_ATYP_IPV4, unconnFrame[0].toInt())
+        val decodedUnconn = UotCodec.readPacketFrame(java.io.DataInputStream(java.io.ByteArrayInputStream(unconnFrame)), false)
+        assertEquals("8.8.8.8", decodedUnconn.destination?.host)
+        assertEquals(19302, decodedUnconn.destination?.port)
+        assertArrayEquals(payload, decodedUnconn.payload)
+
+        // 4. Unconnected IPv6 packet frame (UoT AddrParser ATYP=0x01)
+        val ipv6 = java.net.InetAddress.getByName("2606:4700:4700::1111")
+        val v6Frame = UotCodec.encodePacketFrame(false, ipv6, 443, payload, payload.size)
+        assertEquals(UotCodec.UOT_ATYP_IPV6, v6Frame[0].toInt())
+        val decodedV6 = UotCodec.readPacketFrame(java.io.DataInputStream(java.io.ByteArrayInputStream(v6Frame)), false)
+        assertEquals(443, decodedV6.destination?.port)
+        assertArrayEquals(payload, decodedV6.payload)
+    }
 }

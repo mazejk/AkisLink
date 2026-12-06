@@ -15,10 +15,31 @@ function Get-SplitWireVersion {
     }
     return '2.0.0-dev'
 }
+function Resolve-AdbExecutable([string]$CustomPath = '') {
+    if (-not [string]::IsNullOrWhiteSpace($CustomPath) -and (Test-Path -LiteralPath $CustomPath)) {
+        return $CustomPath
+    }
+    $cmd = Get-Command adb.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $repoRoot = Split-Path $PSScriptRoot
+    $candidates = @(
+        (Join-Path $PSScriptRoot 'bin\adb.exe'),
+        (Join-Path $PSScriptRoot 'bin\platform-tools\adb.exe'),
+        (Join-Path $repoRoot '.tools\sdk\platform-tools\adb.exe'),
+        (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Android\Sdk\platform-tools\adb.exe')
+    )
+    if ($env:ANDROID_HOME) { $candidates += (Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe') }
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate)) { return $candidate }
+    }
+    return $null
+}
 function Get-AkisLinkSavedSettings {
     $runtime = Get-SplitWireRuntime
     $settingsPath = Join-Path $runtime 'user-settings.json'
     $defaults = [ordered]@{
+        connectionMode = 'wifi'
+        adbPath = ''
         ssid = 'DIRECT-AL-AkisLink'
         phoneAddress = '192.168.49.1'
         port = 1080

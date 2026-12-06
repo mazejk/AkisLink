@@ -9,6 +9,8 @@ $runtime=Get-SplitWireRuntime
 New-Item -ItemType Directory -Path $runtime -Force|Out-Null
 $settingsPath=Join-Path $runtime $(if($SmokeTest){'smoke-settings.json'}else{'user-settings.json'})
 $script:settings=@{
+    connectionMode='wifi'
+    adbPath=''
     ssid='DIRECT-AL-AkisLink'
     phoneAddress='192.168.49.1'
     port=1080
@@ -30,6 +32,7 @@ if(-not $SmokeTest -and (Test-Path -LiteralPath $settingsPath)){
     try{$saved=Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8|ConvertFrom-Json;foreach($key in @($script:settings.Keys)){if($null -ne $saved.$key){$script:settings[$key]=$saved.$key}}}catch{$script:loadWarning=$true}
 }
 if($script:settings.language -notin @('en','tr')){$script:settings.language='en'}
+if($script:settings.connectionMode -notin @('wifi','usb')){$script:settings.connectionMode='wifi'}
 if($script:settings.dnsPreset -notin @('cloudflare','google','quad9','adguard','udp','custom')){$script:settings.dnsPreset='cloudflare'}
 if([int]$script:settings.mtu -lt 1280 -or [int]$script:settings.mtu -gt 1500){$script:settings.mtu=1400}
 function Save-Settings {[SplitWireNative.ClientIdentity]::SaveTextAtomic($settingsPath,($script:settings|ConvertTo-Json))}
@@ -163,8 +166,13 @@ $hero=Card $homePage
 $status=Label $hero '' '' 42 22
 $hint=Label $hero '' '' 65 14
 $telemetry=Label $hero '' '' 28 13;$telemetry.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty,'Muted');$telemetry.Visibility='Collapsed'
-$null=Label $hero 'Phone Wi-Fi network' 'Telefon Wi-Fi ağı' 28 12
-$network=TextField $hero $script:settings.ssid
+$modeRow=Row $hero
+$wifiModeBtn=Button $modeRow 'Wi-Fi Hotspot' 'Wi-Fi Erişim Noktası' 150
+$usbModeBtn=Button $modeRow 'USB Cable (TCP + UDP)' 'USB Kablo (TCP + UDP)' 180
+$wifiFieldsPanel=[Windows.Controls.StackPanel]::new();$hero.Children.Add($wifiFieldsPanel)|Out-Null
+$null=Label $wifiFieldsPanel 'Phone Wi-Fi network' 'Telefon Wi-Fi ağı' 28 12
+$network=TextField $wifiFieldsPanel $script:settings.ssid
+$usbNotice=Label $hero 'USB Cable mode shares full browsing, voice, and gaming over a phone cable while charging (requires USB debugging and adb).' 'USB Kablo modu şarj ederken tek kablo üzerinden tam gezinme, ses ve oyun paylaşır (USB hata ayıklama ve adb gerekir).' 44 12
 $action=Button $hero 'Connect' 'Bağlan' 210;$action.Background=[Windows.Media.BrushConverter]::new().ConvertFromString('#1277C7');$action.Foreground=[Windows.Media.Brushes]::White
 $row=Row $homePage;$wifi=Button $row 'Open Wi-Fi' 'Wi-Fi aç';$detectWifi=Button $row 'Detect Wi-Fi' 'Wi-Fi algıla';$check=Button $row 'Check internet' 'İnterneti kontrol et'
 $health=Label $homePage '' '' 60
@@ -243,6 +251,8 @@ $bypassLan=Check $advancedPanel 'Bypass local LAN (192.168.x.x / 10.x.x.x)' 'Yer
 $blockQuic=Check $advancedPanel 'Block QUIC (UDP 443) • forces browsers to TCP for DPI bypass' 'QUIC (UDP 443) engelle • tarayıcıları DPI aşma için TCP''ye yönlendirir' ([bool]$script:settings.blockQuic)
 $null=Label $advancedPanel 'Bypassed apps (split tunnel) • comma-separated .exe names, e.g. steam.exe' 'Tünel dışı uygulamalar (bölünmüş tünel) • virgülle ayrılmış .exe adları, örn. steam.exe' 30 12
 $bypassAppsField=TextField $advancedPanel ([string]$script:settings.bypassApps)
+$null=Label $advancedPanel 'ADB executable path (USB mode) • leave blank to auto-detect' 'ADB yürütülebilir yolu (USB modu) • otomatik algılama için boş bırakın' 30 12
+$adbPathField=TextField $advancedPanel ([string]$script:settings.adbPath)
 $ipv6=Check $advancedPanel 'IPv6 destinations • experimental' 'IPv6 hedefleri • deneysel' ([bool]$script:settings.ipv6)
 $null=Label $advancedPanel 'Requires working cellular IPv6. IPv4 is the tested default. This setting does not disable IPv6 elsewhere in Windows.' 'Çalışan mobil IPv6 gerekir. Test edilmiş varsayılan IPv4''tür. Bu ayar Windows''un diğer bağlantılarında IPv6''yı kapatmaz.' 70 12
 $paste=Button $advancedPanel 'Paste phone setup' 'Telefon kurulumunu yapıştır'
@@ -254,7 +264,7 @@ $guideCard=Card $help
 $null=Label $guideCard 'What AkisLink does' 'AkisLink ne yapar' 32 17
 $null=Label $guideCard 'Windows creates a temporary network adapter. The phone forwards TCP and UDP through mobile data, without a remote VPN server. DNS over HTTPS runs through the phone with certificate verification. DPI bypass is optional and selected on the phone.' 'Windows geçici bir ağ bağdaştırıcısı oluşturur. Telefon, TCP ve UDP''yi uzak VPN sunucusu olmadan mobil veriden iletir. Sertifika doğrulamalı HTTPS üzerinden DNS, telefondan çalışır. DPI engel aşma isteğe bağlıdır ve telefondan seçilir.' 110
 $null=Label $help 'Before joining GSBWIFI or eduroam, disconnect AkisLink. Captive login and EAP authentication require separate diagnosis. Keep eduroam certificate checks enabled.' 'GSBWIFI veya eduroam''a katılmadan önce AkisLink bağlantısını kesin. Giriş sayfası ve EAP kimlik doğrulaması ayrı tanılama gerektirir. eduroam sertifika kontrollerini açık tutun.' 90
-$null=Label $help 'Preview limitations: carrier sharing accounting, sustained stability and game/voice performance are unverified. A successful internet check does not confirm carrier billing or every app. USB remains a TCP diagnostic using ADB.' 'Ön sürüm sınırlamaları: operatör paylaşım kotası, uzun süreli kararlılık ve oyun/ses performansı doğrulanmadı. Başarılı internet kontrolü operatör kotasını veya tüm uygulamaları doğrulamaz. USB, ADB kullanan TCP tanılamasıdır.' 100 12
+$null=Label $help 'Preview limitations: carrier sharing accounting, sustained stability and game/voice performance are unverified. A successful internet check does not confirm carrier billing or every app. USB Cable mode uses UDP-over-TCP over ADB for full TCP + UDP sharing while charging.' 'Ön sürüm sınırlamaları: operatör paylaşım kotası, uzun süreli kararlılık ve oyun/ses performansı doğrulanmadı. Başarılı internet kontrolü operatör kotasını veya tüm uygulamaları doğrulamaz. USB Kablo modu şarj ederken tam TCP + UDP paylaşımı için ADB üzerinden UDP-over-TCP kullanır.' 100 12
 $null=Label $diagnosticPage 'Understand what happened' 'Ne olduğunu anlayın' 40 27
 $diagnostics=TextField $diagnosticPage '';$diagnostics.IsReadOnly=$true;$diagnostics.AcceptsReturn=$true;$diagnostics.VerticalScrollBarVisibility='Auto';$diagnostics.Height=250;$diagnostics.FontFamily='Consolas';$diagnostics.FontSize=13
 $diagRow=Row $diagnosticPage
@@ -282,6 +292,8 @@ $script:worker=$null;$script:pending=$false;$script:active=$false;$script:lastEr
 $script:exitRequested=$false;$script:healthReason='';$script:lastSession='';$script:lastDiagnostics=''
 $script:apiPort=0;$script:apiSecret='';$script:sessionStartedUtc=$null;$script:prevDl=0L;$script:prevUl=0L;$script:prevPollUtc=$null
 function Fingerprint($s){
+    $mode=if($s.connectionMode){[string]$s.connectionMode}else{'wifi'}
+    $adb=if($s.adbPath){[string]$s.adbPath}else{''}
     $dns=if($s.dnsPreset){$s.dnsPreset}else{'cloudflare'}
     $doh=if($s.customDohUrl){$s.customDohUrl}else{''}
     $m=if($s.mtu){[int]$s.mtu}else{1400}
@@ -289,7 +301,7 @@ function Fingerprint($s){
     $quic=if($null -ne $s.blockQuic){[bool]$s.blockQuic}else{$false}
     $saver=if($null -ne $s.dataSaver){[bool]$s.dataSaver}else{$true}
     $apps=if($s.bypassApps){[string]$s.bypassApps}else{''}
-    @($s.ssid,$s.phoneAddress,$s.port,$s.interfaceAlias,$s.ipv6,$dns,$doh,$m,$lan,$quic,$saver,$apps) -join '|'
+    @($mode,$adb,$s.ssid,$s.phoneAddress,$s.port,$s.interfaceAlias,$s.ipv6,$dns,$doh,$m,$lan,$quic,$saver,$apps) -join '|'
 }
 function Applied-Session {
     $path=Join-Path $runtime 'applied-settings.json'
@@ -300,6 +312,8 @@ function Recovery-Message([string]$code) {
     switch($code) {
         'CLIENT_ALREADY_RUNNING' {T 'Another AkisLink or older desktop client is running. Disconnect it before starting this version.' 'Başka bir AkisLink veya eski masaüstü istemcisi çalışıyor. Bu sürümü başlatmadan önce onun bağlantısını kesin.'}
         'WIFI_TIMEOUT' {T 'Phone Wi-Fi was not joined. Start the phone hotspot and open Windows Wi-Fi, then retry.' 'Telefon Wi-Fi ağına katılınmadı. Telefon erişim noktasını başlatın, Windows Wi-Fi ekranını açıp tekrar deneyin.'}
+        'ADB_MISSING' {T 'adb.exe was not found for USB mode. Install Android platform-tools or set the ADB path in Settings → Advanced.' 'USB modu için adb.exe bulunamadı. Android platform-tools kurun veya Ayarlar → Gelişmiş bölümünden ADB yolunu seçin.'}
+        'USB_NO_DEVICE' {T 'No authorized USB Android phone was found. Plug in the cable, enable USB debugging, accept the phone prompt, and retry.' 'Yetkili USB Android telefonu bulunamadı. Kabloyu takın, USB hata ayıklamayı açın, telefondaki izni onaylayıp tekrar deneyin.'}
         'PHONE_UNREACHABLE' {T 'The phone forwarder is unreachable. Start sharing on the phone; check its address and port in Settings.' 'Telefon ileticisine ulaşılamıyor. Telefonda paylaşımı başlatın; Ayarlardan adresini ve bağlantı noktasını kontrol edin.'}
         'PHONE_NOT_READY' {T 'The phone answered but forwarding is not ready. Restart phone sharing and retry.' 'Telefon yanıt verdi ancak iletim hazır değil. Telefon paylaşımını yeniden başlatıp tekrar deneyin.'}
         'SSID_INVALID' {T 'Enter the Wi-Fi name shown by the phone, up to 32 bytes.' 'Telefonda gösterilen Wi-Fi adını girin; en fazla 32 bayt.'}
@@ -372,13 +386,23 @@ function Update-State {
         $script:pending=$false
     } elseif($script:pending){
         $status.Text=T 'Waiting for phone' 'Telefon bekleniyor';$status.Foreground=[Windows.Media.Brushes]::DarkOrange
-        $hint.Text=T 'Join the selected hotspot in Windows Wi-Fi. Cancel stops waiting.' 'Windows Wi-Fi''dan seçili erişim noktasına katılın. İptal et, beklemeyi durdurur.'
+        $hint.Text=if($script:settings.connectionMode -eq 'usb'){T 'Plug in your phone over USB and start USB Cable sharing in AkisLink on the phone. Cancel stops waiting.' 'Telefonu USB ile bağlayın ve telefondaki AkisLink''te USB Kablo paylaşımını başlatın. İptal et, beklemeyi durdurur.'}else{T 'Join the selected hotspot in Windows Wi-Fi. Cancel stops waiting.' 'Windows Wi-Fi''dan seçili erişim noktasına katılın. İptal et, beklemeyi durdurur.'}
         if($script:worker){$script:worker.Refresh();if($script:worker.HasExited){$script:pending=$false;if($stateCode){$script:lastError=$stateCode}else{$script:lastError='WORKER_STOPPED'}}}
     } else {
         $status.Text=T 'Disconnected' 'Bağlantı kesildi';$status.Foreground=[Windows.Media.Brushes]::Gray
-        $hint.Text=T 'Start sharing on the phone, join its Wi-Fi network and click Connect.' 'Telefonda paylaşımı başlatın, Wi-Fi ağına katılın ve Bağlan''a tıklayın.'
+        $hint.Text=if($script:settings.connectionMode -eq 'usb'){T 'Switch your phone AkisLink app to USB Cable, start sharing, plug in USB, and click Connect.' 'Telefonunuzdaki AkisLink''i USB Kablo moduna alın, paylaşımı başlatın, USB''yi takıp Bağlan''a tıklayın.'}else{T 'Start sharing on the phone, join its Wi-Fi network and click Connect.' 'Telefonda paylaşımı başlatın, Wi-Fi ağına katılın ve Bağlan''a tıklayın.'}
         if($script:lastError){$hint.Text=Recovery-Message $script:lastError}
     }
+    $isUsbMode=$script:settings.connectionMode -eq 'usb'
+    $wifiFieldsPanel.Visibility=if($isUsbMode){'Collapsed'}else{'Visible'}
+    $usbNotice.Visibility=if($isUsbMode){'Visible'}else{'Collapsed'}
+    $wifi.Visibility=if($isUsbMode){'Collapsed'}else{'Visible'}
+    $detectWifi.Visibility=if($isUsbMode){'Collapsed'}else{'Visible'}
+    $accentBrush=[Windows.Media.BrushConverter]::new().ConvertFromString('#31BDE6')
+    $wifiModeBtn.BorderBrush=if(-not $isUsbMode){$accentBrush}else{$form.Resources['Line']}
+    $usbModeBtn.BorderBrush=if($isUsbMode){$accentBrush}else{$form.Resources['Line']}
+    $wifiModeBtn.IsEnabled=-not($active -or $script:pending)
+    $usbModeBtn.IsEnabled=-not($active -or $script:pending)
     $sessionTotal=if($SmokeTest){''}else{Update-Telemetry $active}
     $savedPending=$false;$applied=Applied-Session
     if($active -and $applied){$savedPending=(Fingerprint $applied) -ne (Fingerprint $script:settings)}
@@ -386,7 +410,7 @@ function Update-State {
     $action.Content=if($active){T 'Disconnect' 'Bağlantıyı kes'}elseif($script:pending){T 'Cancel connection' 'Bağlantıyı iptal et'}else{T 'Connect' 'Bağlan'};if($script:popupAction){$script:popupAction.Content=$action.Content}
     $network.IsEnabled=-not($active -or $script:pending)
     $detectWifi.IsEnabled=-not($active -or $script:pending)
-    foreach($field in @($address,$port,$adapter,$dnsBox,$customDoh,$mtuField,$dataSaver,$bypassLan,$blockQuic,$bypassAppsField,$ipv6,$paste,$save,$discard)){$field.IsEnabled=-not $script:pending}
+    foreach($field in @($address,$port,$adapter,$dnsBox,$customDoh,$mtuField,$dataSaver,$bypassLan,$blockQuic,$bypassAppsField,$adbPathField,$ipv6,$paste,$save,$discard)){$field.IsEnabled=-not $script:pending}
     $check.IsEnabled=$active -and -not $script:healthJob
     $health.Text=switch($script:healthCode){
         'PASS' {T "HTTPS check passed at $($script:healthAt). This verifies one endpoint, not every application." "HTTPS kontrolü $($script:healthAt) saatinde başarılı oldu. Bu, her uygulamayı değil, tek uç noktayı doğrular."}
@@ -395,6 +419,7 @@ function Update-State {
         default {T 'Internet has not been checked for this routing session.' 'Bu yönlendirme oturumunda internet kontrol edilmedi.'}
     }
     $diagText="AkisLink $(Get-SplitWireVersion)`r`n"+
+        (T 'Mode: ' 'Mod: ')+$script:settings.connectionMode+"`r`n"+
         (T 'Engine running: ' 'Motor çalışıyor: ')+$active+"`r`n"+
         (T 'DNS preset: ' 'DNS ön ayarı: ')+$script:settings.dnsPreset+" (MTU=$($script:settings.mtu), DataSaver=$($script:settings.dataSaver), LAN bypass=$($script:settings.bypassLan), Block QUIC=$($script:settings.blockQuic))`r`n"+
         (T 'Bypassed apps: ' 'Tünel dışı uygulamalar: ')+$(if($script:settings.bypassApps){$script:settings.bypassApps}else{'none'})+"`r`n"+
@@ -412,6 +437,8 @@ function Update-State {
 }
 On-Click $langEn {$script:settings.language='en';$validation.Text='';Save-Settings;Refresh-UI}
 On-Click $langTr {$script:settings.language='tr';$validation.Text='';Save-Settings;Refresh-UI}
+On-Click $wifiModeBtn {$script:settings.connectionMode='wifi';$script:lastError='';$validation.Text='';Save-Settings;Update-State}
+On-Click $usbModeBtn {$script:settings.connectionMode='usb';$script:lastError='';$validation.Text='';Save-Settings;Update-State}
 On-Click $wifi {Start-Process explorer.exe 'ms-availablenetworks:'}
 On-Click $detectWifi {
     $wlanList=@([SplitWireNative.ClientIdentity]::GetWifiInterfaces())
@@ -435,12 +462,15 @@ function Stop-Connection {
 }
 function Start-Connection {
     try {
-        $ssid=$network.Text.Trim();if([string]::IsNullOrWhiteSpace($ssid) -or [Text.Encoding]::UTF8.GetByteCount($ssid) -gt 32 -or $ssid -match '[\x00-\x1f]'){throw 'SSID_INVALID'}
-        $script:settings.ssid=$ssid;Save-Settings;$script:lastError=''
+        if($script:settings.connectionMode -ne 'usb'){
+            $ssid=$network.Text.Trim();if([string]::IsNullOrWhiteSpace($ssid) -or [Text.Encoding]::UTF8.GetByteCount($ssid) -gt 32 -or $ssid -match '[\x00-\x1f]'){throw 'SSID_INVALID'}
+            $script:settings.ssid=$ssid
+        }
+        Save-Settings;$script:lastError=''
         $path=Join-Path $PSScriptRoot 'ClientWorker.ps1'
         $script:worker=Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$path+'"'),'-SettingsPath',('"'+$settingsPath+'"'))
         $script:pending=$true;Update-State
-    } catch {$script:lastError=if($_.Exception.Message -eq 'SSID_INVALID'){'SSID_INVALID'}else{'START_DENIED'};$validation.Text=T 'Enter the phone Wi-Fi name and allow the administrator prompt.' 'Telefon Wi-Fi adını girin ve yönetici isteğine izin verin.';Update-State}
+    } catch {$script:lastError=if($_.Exception.Message -eq 'SSID_INVALID'){'SSID_INVALID'}else{'START_DENIED'};$validation.Text=T 'Check the phone connection mode and allow the administrator prompt.' 'Telefon bağlantı modunu kontrol edin ve yönetici isteğine izin verin.';Update-State}
 }
 On-Click $save {
     $parsed=$null
@@ -478,6 +508,7 @@ On-Click $save {
     $script:settings.bypassLan=[bool]$bypassLan.IsChecked
     $script:settings.blockQuic=[bool]$blockQuic.IsChecked
     $script:settings.bypassApps=$normalizedApps
+    $script:settings.adbPath=$adbPathField.Text.Trim()
     $script:settings.ipv6=[bool]$ipv6.IsChecked
     if(-not $script:active){$script:settings.ssid=$network.Text.Trim()}
     Save-Settings;$validation.Text=T 'Saved. These values apply on the next connection.' 'Kaydedildi. Bu değerler sonraki bağlantıda uygulanır.';Update-State
@@ -495,6 +526,7 @@ On-Click $discard {
     $bypassLan.IsChecked=[bool]$script:settings.bypassLan
     $blockQuic.IsChecked=[bool]$script:settings.blockQuic
     $bypassAppsField.Text=[string]$script:settings.bypassApps
+    $adbPathField.Text=[string]$script:settings.adbPath
     $ipv6.IsChecked=[bool]$script:settings.ipv6
     $validation.Text=''
 }
@@ -600,6 +632,13 @@ if($SmokeTest){
     $script:settings.theme='dark';$script:settings.language='en';Refresh-UI;Show-Page 1;$pageHost.ScrollToEnd();Pump;Snapshot $form 'akislink-dark-en-1-bottom.png'
     $script:settings.theme='light';$script:settings.language='en';Refresh-UI;Show-Page 1;$pageHost.ScrollToEnd();Pump;Snapshot $form 'akislink-light-en-1-bottom.png'
     $pageHost.ScrollToHome()
+    Show-Page 0;$script:settings.theme='dark';$script:settings.language='en';Refresh-UI
+    Click $usbModeBtn;Pump
+    $storedUsb=Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8|ConvertFrom-Json
+    if($storedUsb.connectionMode -ne 'usb' -or $wifiFieldsPanel.Visibility -ne 'Collapsed' -or $usbNotice.Visibility -ne 'Visible'){throw 'USB mode toggle failed.'}
+    Snapshot $form 'akislink-dark-en-0-usb.png'
+    Click $wifiModeBtn;Pump
+    if($wifiFieldsPanel.Visibility -ne 'Visible' -or $usbNotice.Visibility -ne 'Collapsed'){throw 'Wi-Fi mode restore failed.'}
     New-TrayPopup
     foreach($phase in @('IDLE','PENDING','ACTIVE')){
         $script:forcedState=$phase;Update-State

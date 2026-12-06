@@ -30,6 +30,7 @@ class HotspotService : LifecycleService() {
         @Volatile var appliedConfig: HotspotConfig? = null
         @Volatile var actualFrequency = 0
         @Volatile var connectedClients = 0
+        @Volatile var isUsbMode = false
         @Volatile var sessionStartMs = 0L
         @Volatile var sessionRxBytes = 0L
         @Volatile var sessionTxBytes = 0L
@@ -50,6 +51,7 @@ class HotspotService : LifecycleService() {
             if (tx >= baseTxBytes) sessionTxBytes = tx - baseTxBytes
         }
         private const val PORT = 1080
+        private const val USB_BACKEND_PORT = 1081
         private const val MOBILE_HANDOFF_GRACE_MS = 8000L
     }
     private val main = Handler(Looper.getMainLooper())
@@ -62,6 +64,7 @@ class HotspotService : LifecycleService() {
     private var ownsGroup = false
     private var groupRequested = false
     private var proxy: ByeDpiProxy? = null
+    private var usbRelay: UotUsbRelay? = null
     private var worker: Job? = null
     private var active = false
     private var stopping = false
@@ -136,6 +139,7 @@ class HotspotService : LifecycleService() {
         baseTxBytes = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
         val session = ++epoch
         usb = intent.getBooleanExtra("usb", false)
+        isUsbMode = usb
         borrowGroup = intent.getBooleanExtra("borrow_group", false)
         strategy = intent.getIntExtra("strategy", savedConfig.strategy).coerceIn(0, HotspotConfig.MAX_STRATEGY)
         bypass = intent.getBooleanExtra("bypass", strategy != HotspotConfig.STRATEGY_DIRECT)
@@ -157,11 +161,12 @@ class HotspotService : LifecycleService() {
                     if (runningEngine != null) {
                         // Seamless cellular handoff (e.g. 5G <-> 4G or tower switch) without restarting Wi-Fi Direct.
                         runningEngine.setMobileNetwork(value.networkHandle)
+                        usbRelay?.updateMobileNetwork(value)
                         record("MOBILE_HANDOFF")
                         return@post
                     }
                     if (previous != null) return@post
-                    if (usb) startProxy("127.0.0.1", "USB TCP test: localhost:$PORT on the phone", session)
+                    if (usb) startProxy("127.0.0.1", "USB cable sharing (TCP + UDP): localhost:$PORT", session)
                     else createGroup(session)
                 }
             }
@@ -327,8 +332,14 @@ class HotspotService : LifecycleService() {
         lifecycleScope.launch {
             try {
                 engine.setMobileNetwork(mobile.networkHandle)
-                val args = HotspotConfig.buildEngineArgs(address, PORT, strategy, bypass, customArgs)
+                val enginePort = if (usb) USB_BACKEND_PORT else PORT
+                val args = HotspotConfig.buildEngineArgs(address, enginePort, strategy, bypass, customArgs)
                 check(engine.prepareProxy(ByeDpiProxyCmdPreferences(args))) { "Proxy socket could not be opened" }
+                if (usb) {
+                    val relay = UotUsbRelay(PORT, "127.0.0.1", USB_BACKEND_PORT, mobile)
+                    relay.start()
+                    usbRelay = relay
+                }
                 cpuLock = getSystemService(PowerManager::class.java)
                     .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AkisLink:Sharing").apply { acquire() }
                 if (!usb) {
@@ -370,12 +381,13 @@ class HotspotService : LifecycleService() {
         callback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }; callback = null
         lifecycleScope.launch {
             val engine = proxy
+            usbRelay?.stop(); usbRelay = null
             if (engine != null) {
                 runCatching { engine.stopProxy() }
                 worker?.join()
                 engine.setMobileNetwork(0)
             }
-            worker = null; proxy = null; network = null
+            worker = null; proxy = null; network = null; isUsbMode = false
             connectedClients = 0; sessionStartMs = 0L; baseRxBytes = -1L; baseTxBytes = -1L
             cpuLock?.let { if (it.isHeld) it.release() }; cpuLock = null
             wifiLock?.let { if (it.isHeld) it.release() }; wifiLock = null
@@ -396,9 +408,11 @@ class HotspotService : LifecycleService() {
         // Android may destroy a service without the normal Stop action.
         // Cancel the lifecycle first, then shut down the blocking native worker.
         runBlocking {
+            usbRelay?.stop(); usbRelay = null
             proxy?.let { runCatching { it.stopProxy() } }
             worker?.join()
         }
+        isUsbMode = false
         runCatching { unregisterReceiver(receiver) }
         callback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }
         cpuLock?.let { if (it.isHeld) it.release() }

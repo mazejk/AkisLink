@@ -32,19 +32,23 @@ class HotspotTileService : TileService() {
             syncTile(forceState = Tile.STATE_INACTIVE)
             return
         }
-        val wifiPermission = if (Build.VERSION.SDK_INT >= 33) {
-            Manifest.permission.NEARBY_WIFI_DEVICES
-        } else {
-            Manifest.permission.ACCESS_FINE_LOCATION
+        val settings = HotspotSettings(this)
+        val useUsb = settings.usbMode
+        if (!useUsb) {
+            val wifiPermission = if (Build.VERSION.SDK_INT >= 33) {
+                Manifest.permission.NEARBY_WIFI_DEVICES
+            } else {
+                Manifest.permission.ACCESS_FINE_LOCATION
+            }
+            if (checkSelfPermission(wifiPermission) != PackageManager.PERMISSION_GRANTED) {
+                openAppForPermission()
+                return
+            }
         }
-        if (checkSelfPermission(wifiPermission) != PackageManager.PERMISSION_GRANTED) {
-            openAppForPermission()
-            return
-        }
-        val config = HotspotSettings(this).config
+        val config = settings.config
         val startIntent = Intent(this, HotspotService::class.java)
             .setAction("START")
-            .putExtra("usb", false)
+            .putExtra("usb", useUsb)
             .putExtra("borrow_group", false)
             .putExtra("strategy", if (config.bypass) config.strategy else HotspotConfig.STRATEGY_DIRECT)
             .putExtra("bypass", config.bypass)
@@ -80,7 +84,8 @@ class HotspotTileService : TileService() {
             else -> Tile.STATE_INACTIVE
         }
         tile.subtitle = if (HotspotService.isActive && phase == SessionPhase.READY) {
-            HotspotService.hotspotName
+            if (HotspotService.isUsbMode) HotspotText.text(settings.language, "USB cable (TCP + UDP)", "USB kablo (TCP + UDP)")
+            else HotspotService.hotspotName
         } else {
             HotspotText.phase(settings.language, phase)
         }

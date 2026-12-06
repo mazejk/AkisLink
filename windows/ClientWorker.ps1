@@ -26,25 +26,47 @@ if (-not $workerLocked) { Set-ClientState 'FAILED' 'CLIENT_ALREADY_RUNNING'; $wo
 $stage = 'SETTINGS_INVALID'
 try {
     $settings = Get-Content -LiteralPath $SettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ([string]::IsNullOrWhiteSpace($settings.ssid) -or [Text.Encoding]::UTF8.GetByteCount($settings.ssid) -gt 32 -or $settings.ssid -match '[\x00-\x1f]') {
-        throw 'Enter the Wi-Fi name displayed on the phone.'
-    }
+    $mode = if ($settings.connectionMode -eq 'usb') { 'usb' } else { 'wifi' }
+    $adbPath = if ($settings.adbPath) { [string]$settings.adbPath } else { '' }
     if (Test-Path -LiteralPath $cancel) { Remove-Item -LiteralPath $cancel }
-    $stage = 'WIFI_TIMEOUT'
-    Set-ClientState 'WAIT_WIFI'
-    'Waiting for phone Wi-Fi. Join the selected hotspot in Windows Wi-Fi settings.' | Set-Content -LiteralPath $log
-    if (-not (Test-SsidConnected $settings.ssid)) {
-        & netsh wlan connect ("name=" + $settings.ssid) *> $null
-    }
-    $deadline = [DateTime]::UtcNow.AddMinutes(10)
-    do {
+
+    if ($mode -eq 'usb') {
+        $stage = 'ADB_MISSING'
+        $adbExe = Resolve-AdbExecutable $adbPath
+        if (-not $adbExe) { throw 'adb.exe not found. Install Android platform-tools or set the ADB path in Settings.' }
+        $stage = 'USB_NO_DEVICE'
+        Set-ClientState 'WAIT_USB'
+        'Waiting for authorized USB phone. Plug in the USB cable and enable USB Cable sharing in AkisLink on your phone.' | Set-Content -LiteralPath $log
+        $deadline = [DateTime]::UtcNow.AddMinutes(10)
+        do {
+            if (Test-Path -LiteralPath $cancel) { Set-ClientState 'STOPPED'; return }
+            $state = (& $adbExe get-state 2>$null | Out-String).Trim()
+            $connected = ($LASTEXITCODE -eq 0 -and $state -eq 'device')
+            if (-not $connected) { Start-Sleep -Seconds 2 }
+        } until ($connected -or [DateTime]::UtcNow -ge $deadline)
+        if (-not $connected) { throw 'No authorized USB phone detected within ten minutes. Click Connect to retry.' }
         if (Test-Path -LiteralPath $cancel) { Set-ClientState 'STOPPED'; return }
-        $connected = Test-SsidConnected $settings.ssid
-        if (-not $connected) { Start-Sleep -Seconds 2 }
-    } until ($connected -or [DateTime]::UtcNow -ge $deadline)
-    if (-not $connected) { throw 'Phone Wi-Fi was not connected within ten minutes. Click Connect to retry.' }
-    Start-Sleep -Seconds 3
-    if (Test-Path -LiteralPath $cancel) { Set-ClientState 'STOPPED'; return }
+    } else {
+        if ([string]::IsNullOrWhiteSpace($settings.ssid) -or [Text.Encoding]::UTF8.GetByteCount($settings.ssid) -gt 32 -or $settings.ssid -match '[\x00-\x1f]') {
+            throw 'Enter the Wi-Fi name displayed on the phone.'
+        }
+        $stage = 'WIFI_TIMEOUT'
+        Set-ClientState 'WAIT_WIFI'
+        'Waiting for phone Wi-Fi. Join the selected hotspot in Windows Wi-Fi settings.' | Set-Content -LiteralPath $log
+        if (-not (Test-SsidConnected $settings.ssid)) {
+            & netsh wlan connect ("name=" + $settings.ssid) *> $null
+        }
+        $deadline = [DateTime]::UtcNow.AddMinutes(10)
+        do {
+            if (Test-Path -LiteralPath $cancel) { Set-ClientState 'STOPPED'; return }
+            $connected = Test-SsidConnected $settings.ssid
+            if (-not $connected) { Start-Sleep -Seconds 2 }
+        } until ($connected -or [DateTime]::UtcNow -ge $deadline)
+        if (-not $connected) { throw 'Phone Wi-Fi was not connected within ten minutes. Click Connect to retry.' }
+        Start-Sleep -Seconds 3
+        if (Test-Path -LiteralPath $cancel) { Set-ClientState 'STOPPED'; return }
+    }
+
     $stage = 'ROUTING_FAILED'
     $dnsPreset = if ($settings.dnsPreset) { [string]$settings.dnsPreset } else { 'cloudflare' }
     $customDohUrl = if ($settings.customDohUrl) { [string]$settings.customDohUrl } else { '' }
@@ -54,7 +76,8 @@ try {
     $dataSaver = if ($null -ne $settings.dataSaver) { [bool]$settings.dataSaver } else { $true }
     $bypassApps = if ($settings.bypassApps) { [string]$settings.bypassApps } else { '' }
     $interfaceAlias = if ($settings.interfaceAlias) { [string]$settings.interfaceAlias } else { 'Auto' }
-    & (Join-Path $PSScriptRoot 'Connect-Hotspot.ps1') -ExpectedSsid $settings.ssid `
+    & (Join-Path $PSScriptRoot 'Connect-Hotspot.ps1') -ConnectionMode $mode -AdbPath $adbPath `
+        -ExpectedSsid $settings.ssid `
         -PhoneAddress $settings.phoneAddress -Port ([int]$settings.port) `
         -InterfaceAlias $interfaceAlias -DnsPreset $dnsPreset -CustomDohUrl $customDohUrl `
         -Mtu $mtu -BypassLan:$bypassLan -BlockQuic:$blockQuic `

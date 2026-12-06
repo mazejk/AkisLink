@@ -20,6 +20,9 @@ class HotspotSettings(context: Context) {
     var theme: Int
         get() = prefs.getInt("theme", 0).coerceIn(0, 2)
         set(value) { prefs.edit().putInt("theme", value.coerceIn(0, 2)).apply() }
+    var usbMode: Boolean
+        get() = prefs.getBoolean("usbMode", false)
+        set(value) { prefs.edit().putBoolean("usbMode", value).apply() }
     val config: HotspotConfig get() = HotspotConfig(name, password, band, strategy, bypass, customArgs)
     fun save(name: String, password: String, band: Int, strategy: Int, bypass: Boolean, customArgs: String = "") {
         HotspotConfig(name, password, band, strategy, bypass, customArgs).validate()

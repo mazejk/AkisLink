@@ -96,6 +96,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Config check failed for custom IP DoH + IPv6 + QUIC" }
           & .\windows\Connect-Hotspot.ps1 -CheckOnly -DnsPreset custom -CustomDohUrl 'https://dns.google/dns-query' -BypassLan -DataSaver -BypassApps 'steam.exe, OneDrive.exe' -Mtu 1500
           if ($LASTEXITCODE -ne 0) { throw "Config check failed for custom hostname DoH + DataSaver + BypassApps" }
+          & .\windows\Connect-Hotspot.ps1 -CheckOnly -ConnectionMode usb -DnsPreset cloudflare -DataSaver -BypassLan -Mtu 1400
+          if ($LASTEXITCODE -ne 0) { throw "Config check failed for USB udp_over_tcp v2 mode" }
 
       - name: Run WPF UI smoke test
         shell: powershell

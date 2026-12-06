@@ -1,5 +1,7 @@
 ﻿[CmdletBinding()]
 param(
+    [ValidateSet('wifi','usb')][string]$ConnectionMode = 'wifi',
+    [string]$AdbPath = '',
     [string]$PhoneAddress = '192.168.49.1',
     [ValidateRange(1,65535)][int]$Port = 1080,
     [string]$InterfaceAlias = '',
@@ -150,6 +152,7 @@ function New-LoopbackApiCredentials {
     return @{ port = $apiPort; secret = $secret }
 }
 
+$isUsb = $ConnectionMode -eq 'usb'
 $sessionMutex = $null
 $sessionLocked = $false
 if (-not $CheckOnly) {
@@ -166,16 +169,17 @@ if (-not $CheckOnly) {
 try {
 $binary = Join-Path $PSScriptRoot 'bin\sing-box.exe'
 $runtime = Get-SplitWireRuntime
+$effectiveServer = if ($isUsb) { '127.0.0.1' } else { $PhoneAddress }
 $parsedAddress = $null
-if (-not [Net.IPAddress]::TryParse($PhoneAddress, [ref]$parsedAddress) -or
+if (-not [Net.IPAddress]::TryParse($effectiveServer, [ref]$parsedAddress) -or
     $parsedAddress.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork) {
     throw 'PhoneAddress must be the IPv4 address displayed by the Android app.'
 }
 if (-not (Test-Path -LiteralPath $binary)) { throw 'Missing windows/bin/sing-box.exe.' }
 
 $cleanBypassApps = @(Parse-BypassAppList $BypassApps)
-$resolvedAdapter = Resolve-WifiAdapter $InterfaceAlias $ExpectedSsid
-$effectiveAlias = if ($resolvedAdapter) { $resolvedAdapter.Name } elseif (-not [string]::IsNullOrWhiteSpace($InterfaceAlias) -and $InterfaceAlias -ne 'Auto') { $InterfaceAlias } else { 'Wi-Fi' }
+$resolvedAdapter = if ($isUsb) { $null } else { Resolve-WifiAdapter $InterfaceAlias $ExpectedSsid }
+$effectiveAlias = if ($isUsb) { 'USB' } elseif ($resolvedAdapter) { $resolvedAdapter.Name } elseif (-not [string]::IsNullOrWhiteSpace($InterfaceAlias) -and $InterfaceAlias -ne 'Auto') { $InterfaceAlias } else { 'Wi-Fi' }
 $effectiveGuid = if ($resolvedAdapter) { [Guid]::Parse($resolvedAdapter.InterfaceGuid) } else { [Guid]::Empty }
 
 New-Item -ItemType Directory -Path $runtime -Force | Out-Null
@@ -185,18 +189,26 @@ $clientPidPath = Join-Path $runtime 'client.pid'
 $apiSessionPath = Join-Path $runtime 'api-session.json'
 
 $excludeAddresses = [Collections.Generic.List[string]]::new()
-$excludeAddresses.Add("$PhoneAddress/32")
+$excludeAddresses.Add("$effectiveServer/32")
 if ($BypassLan) {
     $excludeAddresses.Add('10.0.0.0/8')
     $excludeAddresses.Add('192.168.0.0/16')
     $excludeAddresses.Add('169.254.0.0/16')
 }
 
+$phoneOutbound = @{
+    type='socks'; tag='phone'; server=$effectiveServer; server_port=$Port
+    version='5'
+}
+if ($isUsb) {
+    # Encapsulate UDP inside TCP over ADB loopback forward (sing-uot v2) for full voice/gaming support.
+    $phoneOutbound['udp_over_tcp'] = @{ enabled = $true; version = 2 }
+} else {
+    $phoneOutbound['bind_interface'] = $effectiveAlias
+}
+
 $outbounds = [Collections.Generic.List[object]]::new()
-$outbounds.Add(@{
-    type='socks'; tag='phone'; server=$PhoneAddress; server_port=$Port
-    version='5'; bind_interface=$effectiveAlias
-})
+$outbounds.Add($phoneOutbound)
 if ($cleanBypassApps.Count -gt 0) {
     $outbounds.Add(@{ type='direct'; tag='direct' })
 }
@@ -255,13 +267,31 @@ $config = [ordered]@{
 [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
 & $binary check -c $configPath
 if ($LASTEXITCODE -ne 0) { throw 'Client configuration validation failed.' }
-if ($CheckOnly) { Write-Output 'Client configuration valid. No routes or DNS settings changed.'; return }
+if ($CheckOnly) { Write-Output "Client configuration valid ($ConnectionMode mode). No routes or DNS settings changed."; return }
 Set-ClientState 'STARTING'
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Run this script in an Administrator PowerShell window; the temporary TUN adapter requires it.'
 }
+
+$adbExe = $null
+$adbForwarded = $false
+if ($isUsb) {
+    $adbExe = Resolve-AdbExecutable $AdbPath
+    if (-not $adbExe) { Set-ClientState 'FAILED' 'ADB_MISSING'; throw 'adb.exe not found. Install Android platform-tools or set the ADB path in Settings.' }
+    $usbState = (& $adbExe get-state 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $usbState -ne 'device') { Set-ClientState 'FAILED' 'USB_NO_DEVICE'; throw 'No authorized USB Android phone detected. Plug in USB cable and allow USB debugging.' }
+    & $adbExe forward "tcp:$Port" "tcp:$Port" *> $null
+    if ($LASTEXITCODE -ne 0) { Set-ClientState 'FAILED' 'USB_NO_DEVICE'; throw 'Could not create ADB USB port forward.' }
+    $adbForwarded = $true
+}
+
 function Get-HotspotLinkState {
+    if ($isUsb) {
+        $st = (& $adbExe get-state 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $st -eq 'device') { return 'CONNECTED' }
+        return 'DISCONNECTED'
+    }
     $adapter = Get-NetAdapter -Name $effectiveAlias -ErrorAction SilentlyContinue
     if (-not $adapter -or $adapter.Status -ne 'Up') { return 'DISCONNECTED' }
     $wlanList = @([SplitWireNative.ClientIdentity]::GetWifiInterfaces())
@@ -280,18 +310,23 @@ function Get-HotspotLinkState {
     if ($wlan | Select-String '^\s*SSID\s*:\s*\S+') { return 'DIFFERENT_SSID' }
     return 'DISCONNECTED'
 }
-if ((Get-HotspotLinkState) -ne 'CONNECTED') { throw "Connect Wi-Fi ($effectiveAlias) to $ExpectedSsid first." }
-$probe = [Net.Sockets.TcpClient]::new()
-try {
-    $connect = $probe.ConnectAsync($PhoneAddress, $Port)
-    if (-not $connect.Wait(3000) -or -not $probe.Connected) { Set-ClientState 'FAILED' 'PHONE_UNREACHABLE'; throw 'Phone proxy is unreachable.' }
-    $probe.ReceiveTimeout=3000; $probe.SendTimeout=3000
-    $stream=$probe.GetStream(); $greeting=[byte[]]@(5,1,0);$stream.Write($greeting,0,3)
-    if ($stream.ReadByte() -ne 5 -or $stream.ReadByte() -ne 0) { Set-ClientState 'FAILED' 'PHONE_NOT_READY'; throw 'Phone SOCKS forwarding is not ready.' }
-} finally { $probe.Dispose() }
+
 $client = $null
 $engineFailed = $false
 try {
+    if ((Get-HotspotLinkState) -ne 'CONNECTED') {
+        if ($isUsb) { throw 'USB phone disconnected.' }
+        throw "Connect Wi-Fi ($effectiveAlias) to $ExpectedSsid first."
+    }
+    $probe = [Net.Sockets.TcpClient]::new()
+    try {
+        $connect = $probe.ConnectAsync($effectiveServer, $Port)
+        if (-not $connect.Wait(3000) -or -not $probe.Connected) { Set-ClientState 'FAILED' 'PHONE_UNREACHABLE'; throw 'Phone proxy is unreachable.' }
+        $probe.ReceiveTimeout=3000; $probe.SendTimeout=3000
+        $stream=$probe.GetStream(); $greeting=[byte[]]@(5,1,0);$stream.Write($greeting,0,3)
+        if ($stream.ReadByte() -ne 5 -or $stream.ReadByte() -ne 0) { Set-ClientState 'FAILED' 'PHONE_NOT_READY'; throw 'Phone SOCKS forwarding is not ready.' }
+    } finally { $probe.Dispose() }
+
     if (Test-Path -LiteralPath $stopRequest) { Remove-Item -LiteralPath $stopRequest }
     $client = Start-Process -FilePath $binary -ArgumentList @('run','-c', ('"' + $configPath + '"')) `
         -WorkingDirectory $runtime -WindowStyle Hidden -PassThru `
@@ -304,6 +339,7 @@ try {
         [IO.File]::WriteAllText($apiSessionPath, ($apiSession | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
     }
     $applied = @{
+        connectionMode=$ConnectionMode; adbPath=$AdbPath
         ssid=$ExpectedSsid; phoneAddress=$PhoneAddress; port=$Port
         interfaceAlias=$InterfaceAlias; resolvedInterface=$effectiveAlias
         ipv6=[bool]$EnableIPv6; dnsPreset=$DnsPreset; customDohUrl=$CustomDohUrl
@@ -312,7 +348,7 @@ try {
     }
     [IO.File]::WriteAllText((Join-Path $runtime 'applied-settings.json'),($applied | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
     Set-ClientState 'ROUTING_READY'
-    Write-Output "Routing application TCP and UDP through your phone ($effectiveAlias -> $PhoneAddress`:$Port, DNS=$DnsPreset, MTU=$Mtu, DataSaver=$DataSaver). Press Ctrl+C to stop."
+    Write-Output "Routing application TCP and UDP through your phone (${ConnectionMode}: $effectiveAlias -> ${effectiveServer}:${Port}, DNS=$DnsPreset, MTU=$Mtu, DataSaver=$DataSaver). Press Ctrl+C to stop."
     $disconnectStreak = 0
     while (-not $client.HasExited) {
         Start-Sleep -Seconds 2
@@ -324,7 +360,7 @@ try {
         } elseif ($linkState -eq 'DISCONNECTED') {
             $disconnectStreak++
             if ($disconnectStreak -ge 3) {
-                Write-Output 'Hotspot disconnected for more than 6 seconds. Stopping routing.'
+                Write-Output 'Phone link disconnected for more than 6 seconds. Stopping routing.'
                 break
             }
         } else {
@@ -345,6 +381,9 @@ try {
         Remove-Item -LiteralPath $clientPidPath
     }
     Remove-Item -LiteralPath $apiSessionPath -ErrorAction SilentlyContinue
+    if ($adbForwarded -and $adbExe) {
+        & $adbExe forward --remove "tcp:$Port" 2>$null | Out-Null
+    }
     Write-Output 'Phone routing stopped. No adapter DNS or system proxy was rewritten by this script.'
     if ($engineFailed) { Set-ClientState 'FAILED' 'ENGINE_EXIT' } else { Set-ClientState 'STOPPED' }
 }
