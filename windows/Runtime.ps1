@@ -9,5 +9,34 @@ function Get-SplitWireVersion {
     if (Test-Path -LiteralPath $manifest) {
         return (Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json).version
     }
-    return '2.0.0-preview.2-dev'
+    $rootVersion = Join-Path (Split-Path $PSScriptRoot) 'version.json'
+    if (Test-Path -LiteralPath $rootVersion) {
+        return ((Get-Content -LiteralPath $rootVersion -Raw -Encoding UTF8 | ConvertFrom-Json).version + '-dev')
+    }
+    return '2.0.0-dev'
+}
+function Get-AkisLinkSavedSettings {
+    $runtime = Get-SplitWireRuntime
+    $settingsPath = Join-Path $runtime 'user-settings.json'
+    $defaults = [ordered]@{
+        ssid = 'DIRECT-AL-AkisLink'
+        phoneAddress = '192.168.49.1'
+        port = 1080
+        interfaceAlias = ''
+        ipv6 = $false
+        dnsPreset = 'cloudflare'
+        customDohUrl = ''
+        mtu = 1400
+        bypassLan = $true
+        blockQuic = $false
+    }
+    if (Test-Path -LiteralPath $settingsPath) {
+        try {
+            $saved = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($key in @($defaults.Keys)) {
+                if ($null -ne $saved.$key) { $defaults[$key] = $saved.$key }
+            }
+        } catch { }
+    }
+    return $defaults
 }

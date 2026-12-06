@@ -1,10 +1,23 @@
 ﻿param([Parameter(Mandatory=$true)][string]$SettingsPath)
 $ErrorActionPreference = 'Stop'
+if (-not ('SplitWireNative.ClientIdentity' -as [type])) {
+    Add-Type -Path (Join-Path $PSScriptRoot 'ClientIdentity.cs')
+}
 . (Join-Path $PSScriptRoot 'Runtime.ps1')
 $runtime = Get-SplitWireRuntime
 $log = Join-Path $runtime 'desktop-client.log'
 $cancel = Join-Path $runtime 'waiting-stop'
 . (Join-Path $PSScriptRoot 'SessionState.ps1')
+
+function Test-SsidConnected([string]$Ssid) {
+    $wlanList = @([SplitWireNative.ClientIdentity]::GetWifiInterfaces())
+    if ($wlanList.Count -gt 0) {
+        return [bool]($wlanList | Where-Object { $_.IsConnected -and $_.Ssid -eq $Ssid })
+    }
+    $wlanPattern = '^\s*SSID\s*:\s*' + [regex]::Escape($Ssid) + '\s*$'
+    return [bool]((& netsh wlan show interfaces) | Select-String $wlanPattern)
+}
+
 $workerMutex = [Threading.Mutex]::new($false, 'Local\SplitWireHotspotWorker')
 $workerLocked = $false
 try { $workerLocked = $workerMutex.WaitOne(0) }
@@ -20,23 +33,30 @@ try {
     $stage = 'WIFI_TIMEOUT'
     Set-ClientState 'WAIT_WIFI'
     'Waiting for phone Wi-Fi. Join the selected hotspot in Windows Wi-Fi settings.' | Set-Content -LiteralPath $log
-    $wlanPattern = '^\s*SSID\s*:\s*' + [regex]::Escape($settings.ssid) + '\s*$'
-    if (-not ((& netsh wlan show interfaces) | Select-String $wlanPattern)) {
+    if (-not (Test-SsidConnected $settings.ssid)) {
         & netsh wlan connect ("name=" + $settings.ssid) *> $null
     }
     $deadline = [DateTime]::UtcNow.AddMinutes(10)
     do {
         if (Test-Path -LiteralPath $cancel) { Set-ClientState 'STOPPED'; return }
-        $connected = [bool]((& netsh wlan show interfaces) | Select-String $wlanPattern)
+        $connected = Test-SsidConnected $settings.ssid
         if (-not $connected) { Start-Sleep -Seconds 2 }
     } until ($connected -or [DateTime]::UtcNow -ge $deadline)
     if (-not $connected) { throw 'Phone Wi-Fi was not connected within ten minutes. Click Connect to retry.' }
     Start-Sleep -Seconds 3
     if (Test-Path -LiteralPath $cancel) { Set-ClientState 'STOPPED'; return }
     $stage = 'ROUTING_FAILED'
+    $dnsPreset = if ($settings.dnsPreset) { [string]$settings.dnsPreset } else { 'cloudflare' }
+    $customDohUrl = if ($settings.customDohUrl) { [string]$settings.customDohUrl } else { '' }
+    $mtu = if ($settings.mtu) { [int]$settings.mtu } else { 1400 }
+    $bypassLan = if ($null -ne $settings.bypassLan) { [bool]$settings.bypassLan } else { $true }
+    $blockQuic = if ($null -ne $settings.blockQuic) { [bool]$settings.blockQuic } else { $false }
+    $interfaceAlias = if ($settings.interfaceAlias) { [string]$settings.interfaceAlias } else { 'Auto' }
     & (Join-Path $PSScriptRoot 'Connect-Hotspot.ps1') -ExpectedSsid $settings.ssid `
         -PhoneAddress $settings.phoneAddress -Port ([int]$settings.port) `
-        -InterfaceAlias $settings.interfaceAlias -EnableIPv6:([bool]$settings.ipv6) *> $log
+        -InterfaceAlias $interfaceAlias -DnsPreset $dnsPreset -CustomDohUrl $customDohUrl `
+        -Mtu $mtu -BypassLan:$bypassLan -BlockQuic:$blockQuic `
+        -EnableIPv6:([bool]$settings.ipv6) *> $log
 } catch {
     ('Could not connect: ' + $_.Exception.Message) | Set-Content -LiteralPath $log
     $lastState = $null

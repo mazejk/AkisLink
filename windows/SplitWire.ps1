@@ -1,17 +1,35 @@
 ﻿param([switch]$SmokeTest, [switch]$RoutingTest, [switch]$HealthTest)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Windows.Forms,System.Drawing
-Add-Type -Path (Join-Path $PSScriptRoot 'ClientIdentity.cs')
+if (-not ('SplitWireNative.ClientIdentity' -as [type])) {
+    Add-Type -Path (Join-Path $PSScriptRoot 'ClientIdentity.cs')
+}
 . (Join-Path $PSScriptRoot 'Runtime.ps1')
 $runtime=Get-SplitWireRuntime
 New-Item -ItemType Directory -Path $runtime -Force|Out-Null
 $settingsPath=Join-Path $runtime $(if($SmokeTest){'smoke-settings.json'}else{'user-settings.json'})
-$script:settings=@{ssid='DIRECT-AL-AkisLink';phoneAddress='192.168.49.1';port=1080;interfaceAlias='Wi-Fi';ipv6=$false;language=$(if([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'tr'){'tr'}else{'en'});minimizeToTray=$true;theme='system'}
+$script:settings=@{
+    ssid='DIRECT-AL-AkisLink'
+    phoneAddress='192.168.49.1'
+    port=1080
+    interfaceAlias='Auto'
+    ipv6=$false
+    dnsPreset='cloudflare'
+    customDohUrl=''
+    mtu=1400
+    bypassLan=$true
+    blockQuic=$false
+    language=$(if([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'tr'){'tr'}else{'en'})
+    minimizeToTray=$true
+    theme='system'
+}
 $script:loadWarning=$false
 if(-not $SmokeTest -and (Test-Path -LiteralPath $settingsPath)){
     try{$saved=Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8|ConvertFrom-Json;foreach($key in @($script:settings.Keys)){if($null -ne $saved.$key){$script:settings[$key]=$saved.$key}}}catch{$script:loadWarning=$true}
 }
 if($script:settings.language -notin @('en','tr')){$script:settings.language='en'}
+if($script:settings.dnsPreset -notin @('cloudflare','google','quad9','adguard','udp','custom')){$script:settings.dnsPreset='cloudflare'}
+if([int]$script:settings.mtu -lt 1280 -or [int]$script:settings.mtu -gt 1500){$script:settings.mtu=1400}
 function Save-Settings {[SplitWireNative.ClientIdentity]::SaveTextAtomic($settingsPath,($script:settings|ConvertTo-Json))}
 function T([string]$en,[string]$tr){if($script:settings.language -eq 'tr'){$tr.Replace('\n',"`n")}else{$en.Replace('\n',"`n")}}
 [xml]$layout=@"
@@ -21,6 +39,70 @@ function T([string]$en,[string]$tr){if($script:settings.language -eq 'tr'){$tr.R
 <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,4,0,10"/></Style>
 <Style TargetType="Button"><Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="16,10"/><Setter Property="Margin" Value="0,4,8,4"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="shell" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="shell" Property="Opacity" Value="0.8"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="shell" Property="Opacity" Value="0.45"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="shell" Property="BorderBrush" Value="#36CFF0"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style TargetType="TextBox"><Setter Property="Background" Value="{DynamicResource Field}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="CaretBrush" Value="{DynamicResource Ink}"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="12,9"/><Setter Property="Margin" Value="0,0,0,8"/><Setter Property="SelectionBrush" Value="#278BC7"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox"><Border CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"><ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"/></Border></ControlTemplate></Setter.Value></Setter></Style>
+<Style TargetType="ComboBox">
+<Setter Property="Background" Value="{DynamicResource Field}"/>
+<Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+<Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+<Setter Property="BorderThickness" Value="1"/>
+<Setter Property="Padding" Value="12,9"/>
+<Setter Property="Margin" Value="0,0,0,8"/>
+<Setter Property="Template">
+<Setter.Value>
+<ControlTemplate TargetType="ComboBox">
+<Grid>
+<ToggleButton Name="ToggleButton" Focusable="False" IsChecked="{Binding Path=IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}" ClickMode="Press" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+<ToggleButton.Template>
+<ControlTemplate TargetType="ToggleButton">
+<Border CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+<Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+<Path Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M 0 0 L 5 5 L 10 0 Z" Fill="{DynamicResource Muted}"/>
+</Grid>
+</Border>
+</ControlTemplate>
+</ToggleButton.Template>
+</ToggleButton>
+<ContentPresenter Name="ContentSite" IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" Margin="12,9,32,9" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+<TextBox x:Name="PART_EditableTextBox" Style="{x:Null}" HorizontalAlignment="Stretch" VerticalAlignment="Center" Margin="10,7,32,7" Focusable="True" Background="Transparent" Foreground="{DynamicResource Ink}" CaretBrush="{DynamicResource Ink}" BorderThickness="0" Visibility="Hidden" IsReadOnly="{TemplateBinding IsReadOnly}"/>
+<Popup Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
+<Grid Name="DropDown" SnapsToDevicePixels="True" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+<Border x:Name="DropDownBorder" Background="{DynamicResource Surface}" BorderThickness="1" BorderBrush="{DynamicResource Line}" CornerRadius="8" Margin="0,4,0,0">
+<ScrollViewer Margin="4,6,4,6" SnapsToDevicePixels="True"><StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
+</Border>
+</Grid>
+</Popup>
+</Grid>
+<ControlTemplate.Triggers>
+<Trigger Property="IsEditable" Value="True">
+<Setter Property="IsTabStop" Value="False"/>
+<Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+<Setter TargetName="ContentSite" Property="Visibility" Value="Hidden"/>
+</Trigger>
+<Trigger Property="IsEnabled" Value="False">
+<Setter Property="Opacity" Value="0.45"/>
+</Trigger>
+</ControlTemplate.Triggers>
+</ControlTemplate>
+</Setter.Value>
+</Setter>
+</Style>
+<Style TargetType="ComboBoxItem">
+<Setter Property="Background" Value="Transparent"/>
+<Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+<Setter Property="Padding" Value="10,7"/>
+<Setter Property="Template">
+<Setter.Value>
+<ControlTemplate TargetType="ComboBoxItem">
+<Border x:Name="itemBorder" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+<ContentPresenter/>
+</Border>
+<ControlTemplate.Triggers>
+<Trigger Property="IsHighlighted" Value="True"><Setter TargetName="itemBorder" Property="Background" Value="{DynamicResource Field}"/></Trigger>
+<Trigger Property="IsSelected" Value="True"><Setter TargetName="itemBorder" Property="Background" Value="#1F3B5C"/></Trigger>
+</ControlTemplate.Triggers>
+</ControlTemplate>
+</Setter.Value>
+</Setter>
+</Style>
 <Style TargetType="ScrollBar"><Setter Property="Width" Value="8"/><Setter Property="Margin" Value="8,0,0,0"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar"><Track x:Name="PART_Track" IsDirectionReversed="True"><Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/></Track.DecreaseRepeatButton><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="{DynamicResource Line}" CornerRadius="4"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb><Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/></Track.IncreaseRepeatButton></Track></ControlTemplate></Setter.Value></Setter></Style>
 <Style TargetType="CheckBox"><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Margin" Value="0,8,0,12"/></Style>
 </Window.Resources>
@@ -61,11 +143,11 @@ $hint=Label $hero '' '' 65 14
 $null=Label $hero 'Phone Wi-Fi network' 'Telefon Wi-Fi ağı' 28 12
 $network=TextField $hero $script:settings.ssid
 $action=Button $hero 'Connect' 'Bağlan' 210;$action.Background=[Windows.Media.BrushConverter]::new().ConvertFromString('#1277C7');$action.Foreground=[Windows.Media.Brushes]::White
-$row=Row $homePage;$wifi=Button $row 'Open Wi-Fi' 'Wi-Fi aç';$check=Button $row 'Check internet' 'İnterneti kontrol et'
+$row=Row $homePage;$wifi=Button $row 'Open Wi-Fi' 'Wi-Fi aç';$detectWifi=Button $row 'Detect Wi-Fi' 'Wi-Fi algıla';$check=Button $row 'Check internet' 'İnterneti kontrol et'
 $health=Label $homePage '' '' 60
 $presetCard=Card $homePage
 $null=Label $presetCard 'Choose a preset on your phone' 'Telefonda bir ön ayar seçin' 30 17
-$null=Label $presetCard 'Default • mobile forwarding, DPI bypass off.\nDefault + DPI Bypass • adds the tested OOB method for restricted platforms.\nCustom • tune methods in Advanced.' 'Varsayılan • mobil iletim, DPI engel aşma kapalı.\nVarsayılan + DPI engel aşma • kısıtlı platformlar için test edilmiş OOB yöntemini ekler.\nÖzel • Gelişmiş bölümünde yöntemleri ayarlayın.' 90
+$null=Label $presetCard 'Default • mobile forwarding, DPI bypass off.\nDefault + DPI Bypass • adds the tested OOB method for restricted platforms.\nSmart Auto-Bypass • connects directly first and enables OOB only when blocked.\nCustom • tune methods in Advanced.' 'Varsayılan • mobil iletim, DPI engel aşma kapalı.\nVarsayılan + DPI engel aşma • kısıtlı platformlar için test edilmiş OOB yöntemini ekler.\nAkıllı Otomatik Engel Aşma • önce doğrudan bağlanır, yalnızca engelde OOB açar.\nÖzel • Gelişmiş bölümünde yöntemleri ayarlayın.' 110
 $null=Label $homePage 'Closing hides the app in the tray. Disconnect stops routing.' 'Kapatmak uygulamayı sistem tepsisine gizler. Bağlantıyı kes, yönlendirmeyi durdurur.' 50 12
 $null=Label $settingsPage 'Make it yours' 'Size göre ayarlayın' 40 27
 $settingsNotice=Label $settingsPage '' '' 75
@@ -78,9 +160,63 @@ $advancedPanel=[Windows.Controls.StackPanel]::new();$advancedPanel.Visibility='C
 $null=Label $advancedPanel 'Phone IPv4 address • shown by the phone' 'Telefon IPv4 adresi • telefonda gösterilir' 30 12
 $address=TextField $advancedPanel $script:settings.phoneAddress
 $null=Label $advancedPanel 'Proxy port • normally 1080' 'Proxy bağlantı noktası • genellikle 1080' 30 12
-$port=TextField $advancedPanel $script:settings.port
-$null=Label $advancedPanel 'Windows Wi-Fi adapter name' 'Windows Wi-Fi bağdaştırıcısı adı' 30 12
-$adapter=TextField $advancedPanel $script:settings.interfaceAlias
+$port=TextField $advancedPanel ([string]$script:settings.port)
+$null=Label $advancedPanel 'Windows Wi-Fi adapter • Auto detects the active hotspot adapter' 'Windows Wi-Fi bağdaştırıcısı • Otomatik etkin bağdaştırıcıyı algılar' 30 12
+$adapter=[Windows.Controls.ComboBox]::new();$adapter.IsEditable=$true;$advancedPanel.Children.Add($adapter)|Out-Null
+function Refresh-AdapterChoices {
+    $current=$adapter.Text
+    $adapter.Items.Clear()
+    $adapter.Items.Add('Auto')|Out-Null
+    $seen=@{'Auto'=$true}
+    try {
+        $wlanGuids=@{}
+        foreach($w in @([SplitWireNative.ClientIdentity]::GetWifiInterfaces())){$wlanGuids[$w.InterfaceGuid]=$true}
+        foreach($nic in @(Get-NetAdapter -ErrorAction SilentlyContinue)){
+            $isWifi=$false
+            try{$isWifi=$wlanGuids.ContainsKey([Guid]::Parse($nic.InterfaceGuid))}catch{}
+            if($isWifi -or $nic.Name -match 'Wi-Fi|WLAN|Kablosuz' -or $nic.InterfaceDescription -match 'Wi-Fi|Wireless|WLAN'){
+                if(-not $seen.ContainsKey($nic.Name)){$adapter.Items.Add($nic.Name)|Out-Null;$seen[$nic.Name]=$true}
+            }
+        }
+    } catch { }
+    if(-not [string]::IsNullOrWhiteSpace($current) -and -not $seen.ContainsKey($current)){$adapter.Items.Add($current)|Out-Null}
+    $adapter.Text=if([string]::IsNullOrWhiteSpace($current)){[string]$script:settings.interfaceAlias}else{$current}
+}
+$adapter.Text=[string]$script:settings.interfaceAlias
+Refresh-AdapterChoices
+$null=Label $advancedPanel 'DNS server • encrypted DoH runs through the phone' 'DNS sunucusu • şifreli DoH telefon üzerinden çalışır' 30 12
+$dnsKeys=@('cloudflare','google','quad9','adguard','udp','custom')
+$dnsBox=[Windows.Controls.ComboBox]::new();$advancedPanel.Children.Add($dnsBox)|Out-Null
+function Refresh-DnsLabels {
+    $selectedIndex=$dnsBox.SelectedIndex
+    if($selectedIndex -lt 0){$selectedIndex=[Array]::IndexOf($dnsKeys,[string]$script:settings.dnsPreset)}
+    if($selectedIndex -lt 0){$selectedIndex=0}
+    $dnsBox.Items.Clear()
+    $labels=@(
+        (T 'Cloudflare DoH (1.1.1.1)' 'Cloudflare DoH (1.1.1.1)'),
+        (T 'Google DoH (8.8.8.8)' 'Google DoH (8.8.8.8)'),
+        (T 'Quad9 DoH (9.9.9.9)' 'Quad9 DoH (9.9.9.9)'),
+        (T 'AdGuard DoH (94.140.14.14)' 'AdGuard DoH (94.140.14.14)'),
+        (T 'Plain UDP DNS (1.1.1.1:53)' 'Düz UDP DNS (1.1.1.1:53)'),
+        (T 'Custom DoH (HTTPS URL)' 'Özel DoH (HTTPS adresi)')
+    )
+    foreach($item in $labels){$dnsBox.Items.Add($item)|Out-Null}
+    $dnsBox.SelectedIndex=$selectedIndex
+}
+$customDohLabel=Label $advancedPanel 'Custom DoH URL • https://...' 'Özel DoH adresi • https://...' 28 12
+$customDoh=TextField $advancedPanel ([string]$script:settings.customDohUrl)
+function Update-CustomDohVisibility {
+    $isCustom=($dnsBox.SelectedIndex -ge 0 -and $dnsKeys[$dnsBox.SelectedIndex] -eq 'custom')
+    $vis=if($isCustom){'Visible'}else{'Collapsed'}
+    $customDohLabel.Visibility=$vis;$customDoh.Visibility=$vis
+}
+$dnsBox.Add_SelectionChanged({Update-CustomDohVisibility})
+Refresh-DnsLabels
+Update-CustomDohVisibility
+$null=Label $advancedPanel 'TUN MTU • 1280 to 1500 (1400 recommended for cellular UDP)' 'TUN MTU • 1280 ile 1500 arası (mobil UDP için 1400 önerilir)' 30 12
+$mtuField=TextField $advancedPanel ([string]$script:settings.mtu)
+$bypassLan=Check $advancedPanel 'Bypass local LAN (192.168.x.x / 10.x.x.x)' 'Yerel ağı (LAN) atla (192.168.x.x / 10.x.x.x)' ([bool]$script:settings.bypassLan)
+$blockQuic=Check $advancedPanel 'Block QUIC (UDP 443) • forces browsers to TCP for DPI bypass' 'QUIC (UDP 443) engelle • tarayıcıları DPI aşma için TCP''ye yönlendirir' ([bool]$script:settings.blockQuic)
 $ipv6=Check $advancedPanel 'IPv6 destinations • experimental' 'IPv6 hedefleri • deneysel' ([bool]$script:settings.ipv6)
 $null=Label $advancedPanel 'Requires working cellular IPv6. IPv4 is the tested default. This setting does not disable IPv6 elsewhere in Windows.' 'Çalışan mobil IPv6 gerekir. Test edilmiş varsayılan IPv4''tür. Bu ayar Windows''un diğer bağlantılarında IPv6''yı kapatmaz.' 70 12
 $paste=Button $advancedPanel 'Paste phone setup' 'Telefon kurulumunu yapıştır'
@@ -109,13 +245,21 @@ function Refresh-UI {
     foreach($translation in $script:translations){$translation[0].($translation[3])=T $translation[1] $translation[2]}
     $langEn.IsEnabled=$script:settings.language -ne 'en';$langTr.IsEnabled=$script:settings.language -ne 'tr'
     $form.FindName('Tagline').Text=T 'Mobile internet, made simple' 'Mobil internet, kolayca'
+    Refresh-DnsLabels
     Apply-Theme;Update-State
 }
 function Guard([scriptblock]$operation){try{& $operation}catch{$validation.Text=(T 'Could not complete that action. Details: ' 'İşlem tamamlanamadı. Ayrıntı: ')+$_.Exception.Message}}
 function On-Click($control,[scriptblock]$operation){$handler={Guard $operation}.GetNewClosure();$control.Add_Click($handler)}
 $script:worker=$null;$script:pending=$false;$script:active=$false;$script:lastError='';$script:healthCode='UNKNOWN';$script:healthJob=$null;$script:healthGeneration='';$script:healthAt='';$script:sessionFingerprint=''
-$script:exitRequested=$false;$script:healthReason='';$script:lastSession=''
-function Fingerprint($s){ @($s.ssid,$s.phoneAddress,$s.port,$s.interfaceAlias,$s.ipv6) -join '|' }
+$script:exitRequested=$false;$script:healthReason='';$script:lastSession='';$script:lastDiagnostics=''
+function Fingerprint($s){
+    $dns=if($s.dnsPreset){$s.dnsPreset}else{'cloudflare'}
+    $doh=if($s.customDohUrl){$s.customDohUrl}else{''}
+    $m=if($s.mtu){[int]$s.mtu}else{1400}
+    $lan=if($null -ne $s.bypassLan){[bool]$s.bypassLan}else{$true}
+    $quic=if($null -ne $s.blockQuic){[bool]$s.blockQuic}else{$false}
+    @($s.ssid,$s.phoneAddress,$s.port,$s.interfaceAlias,$s.ipv6,$dns,$doh,$m,$lan,$quic) -join '|'
+}
 function Applied-Session {
     $path=Join-Path $runtime 'applied-settings.json'
     if(Test-Path -LiteralPath $path){try {return (Get-Content -LiteralPath $path -Raw -Encoding UTF8|ConvertFrom-Json)}catch{}}
@@ -168,7 +312,8 @@ function Update-State {
     $settingsNotice.Text=if($savedPending){T 'Saved changes are pending. Disconnect and reconnect to apply them; the running session keeps its previous settings.' 'Kaydedilen değişiklikler bekliyor. Uygulamak için bağlantıyı kesip yeniden bağlanın; çalışan oturum önceki ayarlarını korur.'}else{T 'Save stages changes for the next connection. While connecting, settings are locked. Running routing is never restarted by saving.' 'Kaydet, değişiklikleri sonraki bağlantı için hazırlar. Bağlanırken ayarlar kilitlenir. Kaydetmek çalışan yönlendirmeyi yeniden başlatmaz.'}
     $action.Content=if($active){T 'Disconnect' 'Bağlantıyı kes'}elseif($script:pending){T 'Cancel connection' 'Bağlantıyı iptal et'}else{T 'Connect' 'Bağlan'};if($script:popupAction){$script:popupAction.Content=$action.Content}
     $network.IsEnabled=-not($active -or $script:pending)
-    foreach($field in @($address,$port,$adapter,$ipv6,$paste,$save,$discard)){$field.IsEnabled=-not $script:pending}
+    $detectWifi.IsEnabled=-not($active -or $script:pending)
+    foreach($field in @($address,$port,$adapter,$dnsBox,$customDoh,$mtuField,$bypassLan,$blockQuic,$ipv6,$paste,$save,$discard)){$field.IsEnabled=-not $script:pending}
     $check.IsEnabled=$active -and -not $script:healthJob
     $health.Text=switch($script:healthCode){
         'PASS' {T "HTTPS check passed at $($script:healthAt). This verifies one endpoint, not every application." "HTTPS kontrolü $($script:healthAt) saatinde başarılı oldu. Bu, her uygulamayı değil, tek uç noktayı doğrular."}
@@ -176,14 +321,34 @@ function Update-State {
         'CHECKING' {T 'Checking HTTPS over the current route…' 'Mevcut yönlendirmeden HTTPS kontrol ediliyor…'}
         default {T 'Internet has not been checked for this routing session.' 'Bu yönlendirme oturumunda internet kontrol edilmedi.'}
     }
-    $diagnostics.Text="AkisLink $(Get-SplitWireVersion)`r`n"+(T 'Engine running: ' 'Motor çalışıyor: ')+$active+"`r`n"+(T 'Internet check: ' 'İnternet kontrolü: ')+$script:healthCode+"`r`n"+(T 'Last error code: ' 'Son hata kodu: ')+$script:lastError+" $stateCode`r`n"+(T 'Pending saved settings: ' 'Bekleyen kayıtlı ayarlar: ')+$savedPending+"`r`n"+(T 'Carrier accounting: unverified' 'Operatör kota hesaplaması: doğrulanmadı')+"`r`n"+$script:healthReason
-    if($script:loadWarning){$diagnostics.AppendText("`r`nSETTINGS_LOAD: "+(T 'Saved settings could not be read. Defaults loaded; saving will replace the file.' 'Kayıtlı ayarlar okunamadı. Varsayılanlar yüklendi; kaydetmek dosyayı değiştirecek.'))}
+    $diagText="AkisLink $(Get-SplitWireVersion)`r`n"+
+        (T 'Engine running: ' 'Motor çalışıyor: ')+$active+"`r`n"+
+        (T 'DNS preset: ' 'DNS ön ayarı: ')+$script:settings.dnsPreset+" (MTU=$($script:settings.mtu), LAN bypass=$($script:settings.bypassLan), Block QUIC=$($script:settings.blockQuic))`r`n"+
+        (T 'Internet check: ' 'İnternet kontrolü: ')+$script:healthCode+"`r`n"+
+        (T 'Last error code: ' 'Son hata kodu: ')+$script:lastError+" $stateCode`r`n"+
+        (T 'Pending saved settings: ' 'Bekleyen kayıtlı ayarlar: ')+$savedPending+"`r`n"+
+        (T 'Carrier accounting: unverified' 'Operatör kota hesaplaması: doğrulanmadı')+"`r`n"+$script:healthReason
+    if($script:loadWarning){$diagText+="`r`nSETTINGS_LOAD: "+(T 'Saved settings could not be read. Defaults loaded; saving will replace the file.' 'Kayıtlı ayarlar okunamadı. Varsayılanlar yüklendi; kaydetmek dosyayı değiştirecek.')}
+    if($diagText -ne $script:lastDiagnostics){
+        $diagnostics.Text=$diagText
+        $script:lastDiagnostics=$diagText
+    }
     $tray.Text='AkisLink - '+$(if($active){T 'Routing ready' 'Yönlendirme hazır'}else{T 'Disconnected' 'Bağlantı kesildi'})
 }
-On-Click $langEn {$script:settings.language='en';Save-Settings;Refresh-UI}
-On-Click $langTr {$script:settings.language='tr';Save-Settings;Refresh-UI}
+On-Click $langEn {$script:settings.language='en';$validation.Text='';Save-Settings;Refresh-UI}
+On-Click $langTr {$script:settings.language='tr';$validation.Text='';Save-Settings;Refresh-UI}
 On-Click $wifi {Start-Process explorer.exe 'ms-availablenetworks:'}
-$advancedToggle.Add_Checked({$advancedPanel.Visibility='Visible'});$advancedToggle.Add_Unchecked({$advancedPanel.Visibility='Collapsed'})
+On-Click $detectWifi {
+    $wlanList=@([SplitWireNative.ClientIdentity]::GetWifiInterfaces())
+    $hotspot=$wlanList | Where-Object { $_.IsConnected -and $_.Ssid -match '^DIRECT-(AL|SW)-' } | Select-Object -First 1
+    if($hotspot){
+        $network.Text=$hotspot.Ssid
+        $validation.Text=(T 'Detected phone hotspot: ' 'Algılanan telefon erişim noktası: ')+$hotspot.Ssid
+    } else {
+        $validation.Text=T 'No DIRECT-AL-* phone hotspot is currently connected. Join it in Windows Wi-Fi first.' 'Şu anda bağlı DIRECT-AL-* telefon erişim noktası yok. Önce Windows Wi-Fi''dan bağlanın.'
+    }
+}
+$advancedToggle.Add_Checked({$advancedPanel.Visibility='Visible';Refresh-AdapterChoices});$advancedToggle.Add_Unchecked({$advancedPanel.Visibility='Collapsed'})
 $minimize.Add_Checked({Guard {$script:settings.minimizeToTray=$true;Save-Settings}});$minimize.Add_Unchecked({Guard {$script:settings.minimizeToTray=$false;Save-Settings}})
 On-Click $systemTheme {$script:settings.theme='system';Save-Settings;Apply-Theme;Update-State}
 On-Click $lightTheme {$script:settings.theme='light';Save-Settings;Apply-Theme;Update-State}
@@ -205,22 +370,54 @@ function Start-Connection {
 On-Click $save {
     $parsed=$null
     if(-not [Net.IPAddress]::TryParse($address.Text.Trim(),[ref]$parsed) -or $parsed.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork){$validation.Text=T 'Enter a valid phone IPv4 address, usually 192.168.49.1.' 'Geçerli bir telefon IPv4 adresi girin; genellikle 192.168.49.1.';$address.Focus()|Out-Null;return}
-    if([string]::IsNullOrWhiteSpace($adapter.Text)){$validation.Text=T 'Enter the Wi-Fi adapter name.' 'Wi-Fi bağdaştırıcısı adını girin.';$adapter.Focus()|Out-Null;return}
+    $adapterVal=$adapter.Text.Trim()
+    if([string]::IsNullOrWhiteSpace($adapterVal)){$adapterVal='Auto';$adapter.Text='Auto'}
     if(-not $script:active){
         if([string]::IsNullOrWhiteSpace($network.Text) -or [Text.Encoding]::UTF8.GetByteCount($network.Text.Trim()) -gt 32 -or $network.Text -match '[\x00-\x1f]'){$validation.Text=T 'Enter a valid phone Wi-Fi name.' 'Geçerli bir telefon Wi-Fi adı girin.';return}
     }
     $parsedPort=0;if(-not [int]::TryParse($port.Text,[ref]$parsedPort) -or $parsedPort -lt 1 -or $parsedPort -gt 65535){$validation.Text=T 'Port must be 1 to 65535.' 'Bağlantı noktası 1 ile 65535 arasında olmalı.';return}
-    $script:settings.phoneAddress=$address.Text.Trim();$script:settings.port=[int]$port.Text;$script:settings.interfaceAlias=$adapter.Text.Trim();$script:settings.ipv6=$ipv6.IsChecked
+    $parsedMtu=0;if(-not [int]::TryParse($mtuField.Text,[ref]$parsedMtu) -or $parsedMtu -lt 1280 -or $parsedMtu -gt 1500){$validation.Text=T 'MTU must be 1280 to 1500.' 'MTU 1280 ile 1500 arasında olmalı.';$mtuField.Focus()|Out-Null;return}
+    $selectedDns=if($dnsBox.SelectedIndex -ge 0){$dnsKeys[$dnsBox.SelectedIndex]}else{'cloudflare'}
+    $dohVal=$customDoh.Text.Trim()
+    if($selectedDns -eq 'custom'){
+        $dohUri=$null
+        if(-not [Uri]::TryCreate($dohVal,[UriKind]::Absolute,[ref]$dohUri) -or $dohUri.Scheme -ne 'https' -or [string]::IsNullOrWhiteSpace($dohUri.Host)){
+            $validation.Text=T 'Custom DoH URL must start with https:// and include a valid host.' 'Özel DoH adresi https:// ile başlamalı ve geçerli bir sunucu içermelidir.'
+            $customDoh.Focus()|Out-Null;return
+        }
+    }
+    $script:settings.phoneAddress=$address.Text.Trim()
+    $script:settings.port=$parsedPort
+    $script:settings.interfaceAlias=$adapterVal
+    $script:settings.dnsPreset=$selectedDns
+    $script:settings.customDohUrl=$dohVal
+    $script:settings.mtu=$parsedMtu
+    $script:settings.bypassLan=[bool]$bypassLan.IsChecked
+    $script:settings.blockQuic=[bool]$blockQuic.IsChecked
+    $script:settings.ipv6=[bool]$ipv6.IsChecked
     if(-not $script:active){$script:settings.ssid=$network.Text.Trim()}
     Save-Settings;$validation.Text=T 'Saved. These values apply on the next connection.' 'Kaydedildi. Bu değerler sonraki bağlantıda uygulanır.';Update-State
 }
-On-Click $discard {$address.Text=$script:settings.phoneAddress;$port.Text=[int]$script:settings.port;$adapter.Text=$script:settings.interfaceAlias;$ipv6.IsChecked=[bool]$script:settings.ipv6;$validation.Text=''}
+On-Click $discard {
+    $address.Text=$script:settings.phoneAddress
+    $port.Text=[string][int]$script:settings.port
+    $adapter.Text=$script:settings.interfaceAlias
+    $dnsIdx=[Array]::IndexOf($dnsKeys,[string]$script:settings.dnsPreset)
+    $dnsBox.SelectedIndex=if($dnsIdx -ge 0){$dnsIdx}else{0}
+    $customDoh.Text=[string]$script:settings.customDohUrl
+    Update-CustomDohVisibility
+    $mtuField.Text=[string][int]$script:settings.mtu
+    $bypassLan.IsChecked=[bool]$script:settings.bypassLan
+    $blockQuic.IsChecked=[bool]$script:settings.blockQuic
+    $ipv6.IsChecked=[bool]$script:settings.ipv6
+    $validation.Text=''
+}
 On-Click $paste {
     try {
         $data=[Windows.Forms.Clipboard]::GetText()|ConvertFrom-Json;$parsed=$null
         if(-not $data.ssid -or [Text.Encoding]::UTF8.GetByteCount([string]$data.ssid) -gt 32 -or [string]$data.ssid -match '[\x00-\x1f]' -or -not [Net.IPAddress]::TryParse([string]$data.phoneAddress,[ref]$parsed) -or $parsed.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or [int]$data.port -lt 1 -or [int]$data.port -gt 65535){throw 'SETUP_INVALID'}
         if($script:active -and $data.ssid -ne $script:settings.ssid){$validation.Text=T 'Disconnect before changing the phone Wi-Fi network.' 'Telefon Wi-Fi ağını değiştirmeden önce bağlantıyı kesin.';return}
-        $network.Text=[string]$data.ssid;$address.Text=[string]$data.phoneAddress;$port.Text=[int]$data.port
+        $network.Text=[string]$data.ssid;$address.Text=[string]$data.phoneAddress;$port.Text=[string][int]$data.port
         $validation.Text=T 'Setup pasted as a draft. Save before connecting.' 'Kurulum taslak olarak yapıştırıldı. Bağlanmadan önce kaydedin.'
     } catch {$validation.Text=T 'Use Copy PC setup in the phone app; clipboard data is invalid.' 'Telefon uygulamasında PC kurulumunu kopyala''yı kullanın; pano verisi geçersiz.'}
 }
@@ -289,6 +486,7 @@ if($SmokeTest){
     function Pump {$frame=[Windows.Threading.DispatcherFrame]::new();$tick=[Windows.Threading.DispatcherTimer]::new();$tick.Interval=[TimeSpan]::FromMilliseconds(160);$tick.Add_Tick({$tick.Stop();$frame.Continue=$false}.GetNewClosure());$tick.Start();[Windows.Threading.Dispatcher]::PushFrame($frame)}
     function Click($button){$button.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))}
     function Snapshot($window,$name){$window.UpdateLayout();$bitmap=[Windows.Media.Imaging.RenderTargetBitmap]::new([int]$window.ActualWidth,[int]$window.ActualHeight,96,96,[Windows.Media.PixelFormats]::Pbgra32);$bitmap.Render($window);$encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new();$encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap));$file=[IO.File]::Create((Join-Path $runtime $name));try{$encoder.Save($file)}finally{$file.Dispose()}}
+    $null=[SplitWireNative.ClientIdentity]::GetWifiInterfaces()
     $script:forcedState='IDLE';Save-Settings
     foreach($language in @('tr','en','tr','en')){
         if($language -eq 'tr'){Click $langTr}else{Click $langEn}
@@ -298,10 +496,19 @@ if($SmokeTest){
     $address.Text='192.168.49.9';Click $langTr;if($address.Text -ne '192.168.49.9'){throw 'Language switch discarded draft.'}
     Show-Page 1;$advancedToggle.IsChecked=$true;$address.Text='invalid';Click $save;if(-not $validation.Text){throw 'IPv4 validation missing.'};Click $discard
     $port.Text='abc';Click $save;if(-not $validation.Text){throw 'Port validation missing.'};Click $discard
+    $mtuField.Text='999';Click $save;if(-not $validation.Text){throw 'MTU validation missing.'};Click $discard
+    $dnsBox.SelectedIndex=5;$customDoh.Text='http://insecure.example/dns-query';Click $save;if(-not $validation.Text){throw 'Custom DoH HTTPS validation missing.'}
+    $customDoh.Text='https://dns.google/dns-query';$mtuField.Text='1360';$bypassLan.IsChecked=$true;$blockQuic.IsChecked=$true;Click $save
+    $storedAdv=Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8|ConvertFrom-Json
+    if($storedAdv.dnsPreset -ne 'custom' -or $storedAdv.mtu -ne 1360 -or -not $storedAdv.blockQuic -or -not $storedAdv.bypassLan){throw 'Advanced DNS/MTU/LAN/QUIC settings did not persist.'}
+    $dnsBox.SelectedIndex=0;$customDoh.Text='';$mtuField.Text='1400';$blockQuic.IsChecked=$false;Click $save;$validation.Text=''
     foreach($theme in @('dark','light')){foreach($language in @('en','tr')){
         $script:settings.theme=$theme;$script:settings.language=$language;Refresh-UI
         for($index=0;$index -lt 4;$index++){Show-Page $index;Pump;Snapshot $form "akislink-$theme-$language-$index.png"}
     }}
+    $script:settings.theme='dark';$script:settings.language='en';Refresh-UI;Show-Page 1;$pageHost.ScrollToEnd();Pump;Snapshot $form 'akislink-dark-en-1-bottom.png'
+    $script:settings.theme='light';$script:settings.language='en';Refresh-UI;Show-Page 1;$pageHost.ScrollToEnd();Pump;Snapshot $form 'akislink-light-en-1-bottom.png'
+    $pageHost.ScrollToHome()
     New-TrayPopup
     foreach($phase in @('IDLE','PENDING','ACTIVE')){
         $script:forcedState=$phase;Update-State
@@ -312,5 +519,5 @@ if($SmokeTest){
     $script:forcedState='IDLE';$script:settings.language='en';$script:settings.theme='dark';Refresh-UI;Show-Page 0;Pump;Snapshot $form 'akislink-desktop.png'
     $script:popup.Show();Pump;Snapshot $script:popup 'akislink-tray.png';$script:popup.Hide()
     if($RoutingTest -or $HealthTest){throw 'Use the separate network probes for routing verification.'}
-    $form.Close();Write-Output 'PASS: real language clicks save existing settings, draft preservation, inline IPv4/port validation, three connection/tray states, pending lock and 16 EN/TR/theme page renders. No routing changes.'
+    $form.Close();Write-Output 'PASS: real language clicks save existing settings, draft preservation, inline IPv4/port/MTU/DoH validation, DNS/LAN/QUIC persistence, native WLAN API, three connection/tray states, pending lock and 16 EN/TR/theme page renders. No routing changes.'
 }else{$timer.Start();$form.ShowDialog()|Out-Null}
