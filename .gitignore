@@ -2,6 +2,8 @@
 artifacts/
 windows/bin/
 windows/runtime/
+windows-app/*/bin/
+windows-app/*/obj/
 android/local.properties
 releases/
 *.p12

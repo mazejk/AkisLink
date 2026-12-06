@@ -117,3 +117,43 @@ jobs:
           $proc = Start-Process -FilePath $exe -ArgumentList @('--verify-only', '--report', $report) -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "Launcher --verify-only failed with exit $($proc.ExitCode)" }
           Get-Content -LiteralPath $report -Raw
+
+  windows-native:
+    name: Windows Native C# WPF Build, Unit Tests & UI Smoke
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build AkisLink.sln (Release)
+        run: dotnet build windows-app/AkisLink.sln -c Release --nologo
+
+      - name: Run C# unit and Named Pipe tests
+        run: .\windows-app\AkisLink.Tests\bin\Release\net10.0-windows\AkisLink.Tests.exe
+
+      - name: Run compiled WPF UI smoke test
+        shell: powershell
+        run: |
+          $smokeDir = Join-Path $PWD '.tools\native-smoke'
+          New-Item -ItemType Directory -Path $smokeDir -Force | Out-Null
+          $proc = Start-Process -FilePath '.\windows-app\AkisLink.Desktop\bin\Release\net10.0-windows\AkisLink.exe' `
+            -ArgumentList @('--smoke-test', '--smoke-dir', $smokeDir) -Wait -PassThru
+          Get-Content -LiteralPath (Join-Path $smokeDir 'native-smoke-result.txt') -Raw
+          if ($proc.ExitCode -ne 0) { throw "Native WPF smoke test failed with exit $($proc.ExitCode)" }
+
+      - name: Publish native Windows bundle artifact
+        shell: powershell
+        run: |
+          & .\packaging\Build-WindowsNative.ps1 -OutputDirectory (Join-Path $PWD '.tools\ci-native-release')
+
+      - name: Upload native Windows bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-x64
+          path: .tools/ci-native-release/*.zip
+          if-no-files-found: warn

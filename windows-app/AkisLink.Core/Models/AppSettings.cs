@@ -1,0 +1,82 @@
+using System.Text.Json.Serialization;
+
+namespace AkisLink.Core.Models;
+
+public sealed class AppSettings
+{
+    [JsonPropertyName("connectionMode")]
+    public string ConnectionMode { get; set; } = "wifi";
+
+    [JsonPropertyName("adbPath")]
+    public string AdbPath { get; set; } = "";
+
+    [JsonPropertyName("ssid")]
+    public string Ssid { get; set; } = "DIRECT-AL-AkisLink";
+
+    [JsonPropertyName("phoneAddress")]
+    public string PhoneAddress { get; set; } = "192.168.49.1";
+
+    [JsonPropertyName("port")]
+    public int Port { get; set; } = 1080;
+
+    [JsonPropertyName("interfaceAlias")]
+    public string InterfaceAlias { get; set; } = "Auto";
+
+    [JsonPropertyName("ipv6")]
+    public bool EnableIPv6 { get; set; } = false;
+
+    [JsonPropertyName("dnsPreset")]
+    public string DnsPreset { get; set; } = "cloudflare";
+
+    [JsonPropertyName("customDohUrl")]
+    public string CustomDohUrl { get; set; } = "";
+
+    [JsonPropertyName("mtu")]
+    public int Mtu { get; set; } = 1400;
+
+    [JsonPropertyName("bypassLan")]
+    public bool BypassLan { get; set; } = true;
+
+    [JsonPropertyName("blockQuic")]
+    public bool BlockQuic { get; set; } = false;
+
+    [JsonPropertyName("dataSaver")]
+    public bool DataSaver { get; set; } = true;
+
+    [JsonPropertyName("bypassApps")]
+    public string BypassApps { get; set; } = "";
+
+    [JsonPropertyName("language")]
+    public string Language { get; set; } = "en";
+
+    [JsonPropertyName("minimizeToTray")]
+    public bool MinimizeToTray { get; set; } = true;
+
+    [JsonPropertyName("theme")]
+    public string Theme { get; set; } = "system";
+
+    public string ConnectionFingerprint() => string.Join("|",
+        ConnectionMode, AdbPath, Ssid, PhoneAddress, Port, InterfaceAlias,
+        EnableIPv6, DnsPreset, CustomDohUrl, Mtu, BypassLan, BlockQuic, DataSaver, BypassApps);
+
+    public AppSettings Clone() => new()
+    {
+        ConnectionMode = ConnectionMode,
+        AdbPath = AdbPath,
+        Ssid = Ssid,
+        PhoneAddress = PhoneAddress,
+        Port = Port,
+        InterfaceAlias = InterfaceAlias,
+        EnableIPv6 = EnableIPv6,
+        DnsPreset = DnsPreset,
+        CustomDohUrl = CustomDohUrl,
+        Mtu = Mtu,
+        BypassLan = BypassLan,
+        BlockQuic = BlockQuic,
+        DataSaver = DataSaver,
+        BypassApps = BypassApps,
+        Language = Language,
+        MinimizeToTray = MinimizeToTray,
+        Theme = Theme
+    };
+}

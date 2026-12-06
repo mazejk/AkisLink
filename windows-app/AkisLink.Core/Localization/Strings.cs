@@ -1,0 +1,44 @@
+namespace AkisLink.Core.Localization;
+
+public static class Strings
+{
+    public static string T(string lang, string en, string tr) =>
+        string.Equals(lang, "tr", StringComparison.OrdinalIgnoreCase) ? tr : en;
+
+    public static string RecoveryMessage(string lang, string code) => code switch
+    {
+        "CLIENT_ALREADY_RUNNING" => T(lang,
+            "Another AkisLink session is already running. Disconnect it before starting a new one.",
+            "Başka bir AkisLink oturumu zaten çalışıyor. Yenisini başlatmadan önce bağlantıyı kesin."),
+        "WIFI_TIMEOUT" => T(lang,
+            "Phone Wi-Fi was not joined. Start the phone hotspot and join it in Windows Wi-Fi, then retry.",
+            "Telefon Wi-Fi ağına katılınmadı. Telefon erişim noktasını başlatın, Windows Wi-Fi'dan katılıp tekrar deneyin."),
+        "ADB_MISSING" => T(lang,
+            "adb.exe was not found for USB mode. Install Android platform-tools or set the ADB path in Settings.",
+            "USB modu için adb.exe bulunamadı. Android platform-tools kurun veya Ayarlar'dan ADB yolunu belirtin."),
+        "USB_NO_DEVICE" => T(lang,
+            "No authorized USB Android phone was found. Plug in the cable, enable USB debugging, accept the prompt on your phone, and retry.",
+            "Yetkili USB Android telefonu bulunamadı. Kabloyu takın, USB hata ayıklamayı açın, telefondaki izni onaylayıp tekrar deneyin."),
+        "PHONE_UNREACHABLE" => T(lang,
+            "The phone forwarder is unreachable. Start sharing on the phone and check its address and port in Settings.",
+            "Telefon ileticisine ulaşılamıyor. Telefonda paylaşımı başlatın ve Ayarlar'dan adres ile bağlantı noktasını kontrol edin."),
+        "PHONE_NOT_READY" => T(lang,
+            "The phone answered but forwarding is not ready. Restart sharing on the phone and retry.",
+            "Telefon yanıt verdi ancak iletim hazır değil. Telefondaki paylaşımı yeniden başlatıp tekrar deneyin."),
+        "SSID_INVALID" => T(lang,
+            "Enter the Wi-Fi name shown by the phone (up to 32 bytes).",
+            "Telefonda gösterilen Wi-Fi adını girin (en fazla 32 bayt)."),
+        "ENGINE_MISSING" => T(lang,
+            "sing-box.exe is missing from the bin folder.",
+            "bin klasöründe sing-box.exe eksik."),
+        "START_DENIED" => T(lang,
+            "Administrator permission was not granted. Click Connect and allow the Windows prompt, or install the Background Service in Settings.",
+            "Yönetici izni verilmedi. Bağlan'a tıklayıp Windows isteğine izin verin veya Ayarlar'dan Arka Plan Hizmetini kurun."),
+        "ENGINE_EXIT" => T(lang,
+            "The routing engine stopped unexpectedly. Retry or inspect the technical log if it repeats.",
+            "Yönlendirme motoru beklenmedik şekilde durdu. Tekrar deneyin veya tekrarlanırsa teknik günlüğü inceleyin."),
+        _ => T(lang,
+            "Connection stopped. Check your phone sharing, mobile data, and permissions, then retry.",
+            "Bağlantı durdu. Telefon paylaşımını, mobil veriyi ve izinleri kontrol edip tekrar deneyin.")
+    };
+}

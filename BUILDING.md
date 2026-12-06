@@ -21,7 +21,23 @@ On a Windows system using a non-ASCII workspace path, run JVM tests separately w
 Release build:
 Set `SPLITWIRE_SIGNING_STORE` (or `AKISLINK_SIGNING_STORE`) and `SPLITWIRE_SIGNING_PASSWORD` (or `AKISLINK_SIGNING_PASSWORD`) for a PKCS12 keystore (default alias `splitwire`, overridable via `AKISLINK_SIGNING_ALIAS`), then run `assembleRelease lintRelease` or `packaging/Build-AndroidRelease.ps1`. Release builds enable R8 code and resource shrinking with JNI keep rules in `android/app/proguard-rules.pro` and 16 KB ELF page alignment in `CMakeLists.txt`.
 
-## Windows
+## Windows (Native C# WPF + Background Service — Recommended)
+
+Requires the .NET 10 SDK (zero external NuGet packages required).
+
+Build, run C# unit tests, and run the compiled WPF smoke test:
+```powershell
+dotnet build windows-app\AkisLink.sln -c Release
+windows-app\AkisLink.Tests\bin\Release\net10.0-windows\AkisLink.Tests.exe
+windows-app\AkisLink.Desktop\bin\Release\net10.0-windows\AkisLink.exe --smoke-test
+```
+
+Package a native release ZIP (bundles `AkisLink.exe`, `AkisLink.Service.exe`, `bin/sing-box.exe`, and licenses):
+```powershell
+packaging\Build-WindowsNative.ps1
+```
+
+## Windows (Legacy PowerShell Launcher)
 
 Place the official `sing-box` Windows x64 binary (version matching `version.json`) in `windows/bin/sing-box.exe` and its distribution `LICENSE` in `windows/bin/sing-box-<version>-windows-amd64/LICENSE`.
 

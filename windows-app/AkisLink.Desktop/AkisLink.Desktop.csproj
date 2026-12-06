@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>AkisLink.Desktop</RootNamespace>
+    <AssemblyName>AkisLink</AssemblyName>
+    <ApplicationIcon>..\..\assets\akislink.ico</ApplicationIcon>
+    <Product>AkisLink</Product>
+    <Company>AkisLink</Company>
+    <Description>AkisLink phone-to-PC internet sharing client</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AkisLink.Core\AkisLink.Core.csproj" />
+    <ProjectReference Include="..\AkisLink.Service\AkisLink.Service.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="..\..\assets\akislink-logo.png" Link="assets\akislink.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\assets\akislink.ico" Link="assets\akislink.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\version.json" Link="version.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

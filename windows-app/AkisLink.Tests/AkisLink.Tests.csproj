@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>AkisLink.Tests</RootNamespace>
+    <AssemblyName>AkisLink.Tests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AkisLink.Core\AkisLink.Core.csproj" />
+    <ProjectReference Include="..\AkisLink.Service\AkisLink.Service.csproj" />
+  </ItemGroup>
+</Project>

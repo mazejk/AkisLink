@@ -1,0 +1,249 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using AkisLink.Core.Engine;
+using AkisLink.Core.Localization;
+using AkisLink.Core.Models;
+using AkisLink.Service;
+
+namespace AkisLink.Tests;
+
+internal static class Program
+{
+    private static int _passed;
+    private static int _failed;
+
+    private static async Task<int> Main()
+    {
+        Run("SettingsStore validation and normalization", TestSettingsStore);
+        Run("SingBoxConfigBuilder Wi-Fi + DataSaver + BypassApps + Custom Hostname DoH", TestSingBoxWifiConfig);
+        Run("SingBoxConfigBuilder USB udp_over_tcp v2 + Custom IP DoH + IPv6 + QUIC", TestSingBoxUsbConfig);
+        Run("Localization covers all error codes in EN and TR", TestLocalization);
+        await RunAsync("TelemetryClient loopback HTTP + Bearer auth", TestTelemetryLoopbackAsync);
+        await RunAsync("Named Pipe RPC round-trip (PipeServer <-> PipeClient)", TestNamedPipeRpcAsync);
+
+        Console.WriteLine($"RESULT: {_passed} passed, {_failed} failed");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    private static void Run(string name, Action test)
+    {
+        try
+        {
+            test();
+            _passed++;
+            Console.WriteLine($"[PASS] {name}");
+        }
+        catch (Exception ex)
+        {
+            _failed++;
+            Console.Error.WriteLine($"[FAIL] {name}: {ex.Message}");
+        }
+    }
+
+    private static async Task RunAsync(string name, Func<Task> test)
+    {
+        try
+        {
+            await test();
+            _passed++;
+            Console.WriteLine($"[PASS] {name}");
+        }
+        catch (Exception ex)
+        {
+            _failed++;
+            Console.Error.WriteLine($"[FAIL] {name}: {ex.Message}");
+        }
+    }
+
+    private static void Assert(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static void TestSettingsStore()
+    {
+        Assert(SettingsStore.IsValidSsid("DIRECT-AL-AkisLink"), "Valid SSID rejected");
+        Assert(!SettingsStore.IsValidSsid(""), "Empty SSID accepted");
+        Assert(!SettingsStore.IsValidSsid("a\nb"), "Control char SSID accepted");
+        Assert(SettingsStore.IsValidIPv4("192.168.49.1"), "Valid IPv4 rejected");
+        Assert(!SettingsStore.IsValidIPv4("2001:db8::1"), "IPv6 accepted as IPv4");
+        Assert(!SettingsStore.IsValidIPv4("invalid"), "Invalid IPv4 accepted");
+        Assert(SettingsStore.IsValidCustomDohUrl("https://dns.google/dns-query"), "Valid DoH rejected");
+        Assert(!SettingsStore.IsValidCustomDohUrl("http://dns.google/dns-query"), "HTTP DoH accepted");
+
+        string[] apps = SettingsStore.ParseAndValidateBypassApps("steam, OneDrive.exe; STEAM.exe");
+        Assert(apps.Length == 2 && apps[0] == "steam.exe" && apps[1] == "OneDrive.exe", $"Unexpected parsed apps: {string.Join(",", apps)}");
+
+        bool threw = false;
+        try { SettingsStore.ParseAndValidateBypassApps(@"..\evil.exe"); } catch (ArgumentException) { threw = true; }
+        Assert(threw, "Path traversal app was not rejected");
+
+        Assert(SettingsStore.FormatBytes(0) == "0 B", "FormatBytes 0 failed");
+        Assert(SettingsStore.FormatBytes(1048576).Contains("1") && SettingsStore.FormatBytes(1048576).EndsWith("MB"), "FormatBytes MB failed");
+
+        string tmpPath = Path.Combine(Path.GetTempPath(), $"akislink-test-{Guid.NewGuid():N}.json");
+        try
+        {
+            var s = new AppSettings { Language = "tr", ConnectionMode = "usb", Mtu = 1360, DataSaver = true, BypassApps = "steam.exe" };
+            SettingsStore.Save(tmpPath, s);
+            var (reloaded, warn) = SettingsStore.Load(tmpPath);
+            Assert(!warn, "Unexpected load warning");
+            Assert(reloaded.Language == "tr" && reloaded.ConnectionMode == "usb" && reloaded.Mtu == 1360 && reloaded.BypassApps == "steam.exe", "Reload mismatch");
+        }
+        finally
+        {
+            if (File.Exists(tmpPath)) File.Delete(tmpPath);
+        }
+    }
+
+    private static void TestSingBoxWifiConfig()
+    {
+        var settings = new AppSettings
+        {
+            ConnectionMode = "wifi",
+            PhoneAddress = "192.168.49.1",
+            Port = 1080,
+            DnsPreset = "custom",
+            CustomDohUrl = "https://dns.google/dns-query",
+            Mtu = 1400,
+            BypassLan = true,
+            DataSaver = true,
+            BypassApps = "steam, OneDrive.exe"
+        };
+
+        var built = SingBoxConfigBuilder.Build(settings, "Wi-Fi 2", fixedApiPort: 19999, fixedApiSecret: "deadbeef");
+        using var doc = JsonDocument.Parse(built.Json);
+        var root = doc.RootElement;
+
+        var dnsServers = root.GetProperty("dns").GetProperty("servers");
+        Assert(dnsServers.GetArrayLength() == 2, "Hostname custom DoH should include bootstrap-dns");
+        Assert(dnsServers[0].GetProperty("domain_resolver").GetString() == "bootstrap-dns", "Missing domain_resolver");
+        Assert(dnsServers[0].GetProperty("tls").GetProperty("server_name").GetString() == "dns.google", "Missing SNI");
+
+        var outbounds = root.GetProperty("outbounds");
+        Assert(outbounds.GetArrayLength() == 2, "BypassApps should add direct outbound");
+        Assert(outbounds[0].GetProperty("bind_interface").GetString() == "Wi-Fi 2", "Wi-Fi outbound should bind resolved adapter");
+        Assert(!outbounds[0].TryGetProperty("udp_over_tcp", out _), "Wi-Fi outbound should not enable udp_over_tcp");
+
+        var rules = root.GetProperty("route").GetProperty("rules");
+        Assert(rules.GetArrayLength() == 4, $"Expected 4 route rules (sniff, dns, dataSaver, bypassApps), got {rules.GetArrayLength()}");
+
+        var clashApi = root.GetProperty("experimental").GetProperty("clash_api");
+        Assert(clashApi.GetProperty("external_controller").GetString() == "127.0.0.1:19999", "Unexpected clash_api controller");
+        Assert(clashApi.GetProperty("secret").GetString() == "deadbeef", "Unexpected clash_api secret");
+    }
+
+    private static void TestSingBoxUsbConfig()
+    {
+        var settings = new AppSettings
+        {
+            ConnectionMode = "usb",
+            PhoneAddress = "192.168.49.1",
+            Port = 1080,
+            DnsPreset = "custom",
+            CustomDohUrl = "https://1.1.1.1/dns-query",
+            Mtu = 1280,
+            BypassLan = true,
+            BlockQuic = true,
+            DataSaver = false,
+            EnableIPv6 = true
+        };
+
+        var built = SingBoxConfigBuilder.Build(settings, "Wi-Fi", fixedApiPort: 18888, fixedApiSecret: "abc123");
+        using var doc = JsonDocument.Parse(built.Json);
+        var root = doc.RootElement;
+
+        Assert(root.GetProperty("dns").GetProperty("strategy").GetString() == "prefer_ipv4", "IPv6 strategy mismatch");
+        var dnsServers = root.GetProperty("dns").GetProperty("servers");
+        Assert(dnsServers.GetArrayLength() == 1, "IP custom DoH should not need bootstrap DNS");
+        Assert(!dnsServers[0].GetProperty("tls").TryGetProperty("server_name", out _), "IP literal DoH should omit TLS SNI (RFC 6066)");
+
+        var phoneOut = root.GetProperty("outbounds")[0];
+        Assert(phoneOut.GetProperty("server").GetString() == "127.0.0.1", "USB mode must target 127.0.0.1");
+        Assert(!phoneOut.TryGetProperty("bind_interface", out _), "USB mode must not bind Wi-Fi interface");
+        var uot = phoneOut.GetProperty("udp_over_tcp");
+        Assert(uot.GetProperty("enabled").GetBoolean() && uot.GetProperty("version").GetInt32() == 2, "USB mode must enable udp_over_tcp v2");
+
+        var rules = root.GetProperty("route").GetProperty("rules");
+        Assert(rules.GetArrayLength() == 3, "Expected sniff + dns + quic reject rules");
+        Assert(rules[2].GetProperty("protocol").GetString() == "quic", "Expected QUIC reject rule");
+    }
+
+    private static void TestLocalization()
+    {
+        var codes = new[]
+        {
+            "CLIENT_ALREADY_RUNNING", "WIFI_TIMEOUT", "ADB_MISSING", "USB_NO_DEVICE",
+            "PHONE_UNREACHABLE", "PHONE_NOT_READY", "SSID_INVALID", "ENGINE_MISSING",
+            "START_DENIED", "ENGINE_EXIT", "UNKNOWN"
+        };
+        foreach (string code in codes)
+        {
+            string en = Strings.RecoveryMessage("en", code);
+            string tr = Strings.RecoveryMessage("tr", code);
+            Assert(!string.IsNullOrWhiteSpace(en) && !string.IsNullOrWhiteSpace(tr) && en != tr, $"Bilingual message failed for {code}");
+        }
+    }
+
+    private static async Task TestTelemetryLoopbackAsync()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        const string secret = "unitsecret99";
+
+        var serverTask = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            await using var stream = client.GetStream();
+            using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+            bool authOk = false;
+            while (await reader.ReadLineAsync() is { } line && line.Length > 0)
+            {
+                if (line == $"Authorization: Bearer {secret}") authOk = true;
+            }
+            string body = authOk
+                ? "{\"downloadTotal\":42000000,\"uploadTotal\":3500000,\"connections\":[{\"id\":\"a\"},{\"id\":\"b\"}]}"
+                : "{}";
+            byte[] resp = Encoding.UTF8.GetBytes(
+                $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}");
+            await stream.WriteAsync(resp);
+            await stream.FlushAsync();
+        });
+
+        var snap = await TelemetryClient.FetchAsync(port, secret);
+        await serverTask;
+
+        Assert(snap.Available, "Telemetry not available");
+        Assert(snap.DownloadTotal == 42000000 && snap.UploadTotal == 3500000 && snap.ActiveConnections == 2,
+            $"Telemetry mismatch: dl={snap.DownloadTotal}, ul={snap.UploadTotal}, conns={snap.ActiveConnections}");
+    }
+
+    private static async Task TestNamedPipeRpcAsync()
+    {
+        string testPipe = $@"LOCAL\AkisLinkTestPipe_{Guid.NewGuid():N}";
+        string tmpRuntime = Path.Combine(Path.GetTempPath(), $"akislink-rt-{Guid.NewGuid():N}");
+        using var controller = new RoutingController(AppContext.BaseDirectory, tmpRuntime);
+        using var server = new PipeServer(controller, testPipe);
+        server.Start();
+        try
+        {
+            await Task.Delay(150);
+            var ping = await PipeClient.SendAsync(new PipeCommand { Action = "ping" }, testPipe, timeoutMs: 2000);
+            Assert(ping is { Ok: true, Status.Phase: "STOPPED" }, "Pipe ping failed");
+
+            var bad = await PipeClient.SendAsync(new PipeCommand { Action = "nope" }, testPipe, timeoutMs: 2000);
+            Assert(bad is { Ok: false, Error: "UNKNOWN_ACTION" }, "Unknown action should fail cleanly");
+
+            var stop = await PipeClient.SendAsync(new PipeCommand { Action = "stop" }, testPipe, timeoutMs: 2000);
+            Assert(stop is { Ok: true, Status.Phase: "STOPPED" }, "Pipe stop failed");
+        }
+        finally
+        {
+            await server.StopAsync();
+            try { Directory.Delete(tmpRuntime, true); } catch { }
+        }
+    }
+}
