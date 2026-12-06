@@ -1,6 +1,6 @@
 # SplitWire & Performance Tuning
 
-> **[← Home](Home)** • **[🇹🇷 Türkçe SplitWire & Performans](DPI-SplitWire-ve-Performans-TR#splitwire-ve-performans)**
+> **[← Home](Home.md)** • **[🇹🇷 Türkçe SplitWire & Performans](DPI-SplitWire-ve-Performans-TR.md#splitwire-ve-performans)**
 
 AkisLink is tuned out of the box for high throughput and low latency, and includes power-user tools to keep gaming ping steady, save cellular data, or route **only** specific apps through your phone.
 

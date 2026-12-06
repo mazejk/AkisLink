@@ -1,6 +1,6 @@
 # Hızlı Başlangıç Rehberi (Türkçe)
 
-> **[← Türkçe Ana Sayfa](Ana-Sayfa-TR)** • **[English Quick Start](Quick-Start)**
+> **[← Türkçe Ana Sayfa](Ana-Sayfa-TR.md)** • **[English Quick Start](Quick-Start.md)**
 
 2 dakikadan kısa sürede AkisLink ile internete bağlanın.
 

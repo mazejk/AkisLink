@@ -1,6 +1,6 @@
 # DPI Bypass & Live Presets
 
-> **[← Home](Home)** • **[🇹🇷 Türkçe DPI & Ön Ayarlar](DPI-SplitWire-ve-Performans-TR#canlı-dpi-ön-ayarları)**
+> **[← Home](Home.md)** • **[🇹🇷 Türkçe DPI & Ön Ayarlar](DPI-SplitWire-ve-Performans-TR.md#canlı-dpi-ön-ayarları)**
 
 AkisLink integrates a modified **ByeDPI (`ciadpi`)** native engine right inside the Android host app. Because DPI desynchronization runs directly on your phone's outgoing sockets, **every connected device** (Windows PC, iPhone, Mac, Console, Smart TV) automatically benefits without extra VPNs or third-party servers.
 

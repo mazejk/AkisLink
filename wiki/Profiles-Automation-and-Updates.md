@@ -1,6 +1,6 @@
 # Profiles, Automation & Updates
 
-> **[← Home](Home)** • **[🇹🇷 Türkçe Profiller & Otomasyon](DPI-SplitWire-ve-Performans-TR#profiller-otomasyon-ve-güncellemeler)**
+> **[← Home](Home.md)** • **[🇹🇷 Türkçe Profiller & Otomasyon](DPI-SplitWire-ve-Performans-TR.md#profiller-otomasyon-ve-güncellemeler)**
 
 ---
 

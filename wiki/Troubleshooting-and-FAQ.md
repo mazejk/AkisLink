@@ -1,6 +1,6 @@
 # Troubleshooting & FAQ
 
-> **[← Home](Home)** • **[🇹🇷 Türkçe Sorun Giderme & SSS](Sorun-Giderme-ve-SSS-TR)**
+> **[← Home](Home.md)** • **[🇹🇷 Türkçe Sorun Giderme & SSS](Sorun-Giderme-ve-SSS-TR.md)**
 
 ---
 

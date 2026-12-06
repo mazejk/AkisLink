@@ -1,6 +1,6 @@
 # Other Devices (Zero-App Sharing)
 
-> **[← Home](Home)** • **[🇹🇷 Türkçe Diğer Cihazlar Rehberi](Baglanti-Modlari-ve-Cihazlar-TR#uygulama-kurmadan-diğer-cihazlar)**
+> **[← Home](Home.md)** • **[🇹🇷 Türkçe Diğer Cihazlar Rehberi](Baglanti-Modlari-ve-Cihazlar-TR.md#uygulama-kurmadan-diğer-cihazlar)**
 
 You do **not** need to install any client app to share your phone's internet with an **iPhone, iPad, Mac, Linux laptop, PlayStation, Xbox, Nintendo Switch, or Smart TV**.
 

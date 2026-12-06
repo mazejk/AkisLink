@@ -1,6 +1,6 @@
 # Quick Start Guide
 
-> **[← Home](Home)** • **[🇹🇷 Türkçe Hızlı Başlangıç](Hizli-Baslangic-TR)**
+> **[← Home](Home.md)** • **[🇹🇷 Türkçe Hızlı Başlangıç](Hizli-Baslangic-TR.md)**
 
 Get connected with AkisLink in under 2 minutes.
 
@@ -82,6 +82,6 @@ Download the latest release from **[GitHub Releases](https://github.com/mazejk/A
 ---
 
 ## Next Steps
-- Compare all transports & routing modes → **[Connection Modes & Upstreams](Connection-Modes)**
-- Share to iPhone, Mac, PlayStation, Switch, or Smart TV → **[Other Devices](Other-Devices)**
-- Bypass carrier/ISP blocks live without disconnecting → **[DPI Bypass & Live Presets](DPI-Bypass-and-Presets)**
+- Compare all transports & routing modes → **[Connection Modes & Upstreams](Connection-Modes.md)**
+- Share to iPhone, Mac, PlayStation, Switch, or Smart TV → **[Other Devices](Other-Devices.md)**
+- Bypass carrier/ISP blocks live without disconnecting → **[DPI Bypass & Live Presets](DPI-Bypass-and-Presets.md)**

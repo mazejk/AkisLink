@@ -1,6 +1,6 @@
 # Connection Modes & Upstreams
 
-> **[← Home](Home)** • **[🇹🇷 Türkçe Bağlantı Modları](Baglanti-Modlari-ve-Cihazlar-TR)**
+> **[← Home](Home.md)** • **[🇹🇷 Türkçe Bağlantı Modları](Baglanti-Modlari-ve-Cihazlar-TR.md)**
 
 AkisLink gives you full flexibility over **how your PC talks to your phone** (Transport), **how Windows routes traffic** (Routing Mode), and **where your phone gets its internet** (Upstream Source).
 

@@ -1,6 +1,6 @@
 # DPI Engel Aşma, SplitWire ve Performans (Türkçe)
 
-> **[← Türkçe Ana Sayfa](Ana-Sayfa-TR)** • **[English DPI Guide](DPI-Bypass-and-Presets)** • **[English SplitWire Guide](SplitWire-and-Performance)**
+> **[← Türkçe Ana Sayfa](Ana-Sayfa-TR.md)** • **[English DPI Guide](DPI-Bypass-and-Presets.md)** • **[English SplitWire Guide](SplitWire-and-Performance.md)**
 
 ---
 

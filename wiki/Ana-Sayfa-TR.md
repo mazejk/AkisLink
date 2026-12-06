@@ -1,6 +1,6 @@
 # AkisLink Wiki (Türkçe)
 
-> **[English Wiki Home →](Home)** • **Geliştirici:** [mazejk](https://github.com/mazejk) • **Son Sürüm:** [v3.0.0](https://github.com/mazejk/AkisLink/releases/latest) • **Lisans:** GPL-3.0
+> **[English Wiki Home →](Home.md)** • **Geliştirici:** [mazejk](https://github.com/mazejk) • **Son Sürüm:** [v3.0.0](https://github.com/mazejk/AkisLink/releases/latest) • **Lisans:** GPL-3.0
 
 **AkisLink**, **Android** telefonunuzun internetini (mobil veri, Wi-Fi veya telefondaki aktif VPN) root gerektirmeden **Wi-Fi Direct**, **USB Doğrudan (ADB'siz)** veya **USB ADB** üzerinden **Windows** bilgisayarınıza ve diğer cihazlara (**iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, Akıllı TV**) paylaşan ücretsiz, açık kaynaklı bir internet paylaşım çözümüdür. **Uzak bir VPN sunucusu kullanılmaz**; isteğe bağlı **ByeDPI** engel aşma motoru doğrudan telefonunuzda çalışır.
 
@@ -48,9 +48,9 @@ flowchart LR
 
 ## Türkçe Rehber Dizini
 
-1. **[Hızlı Başlangıç](Hizli-Baslangic-TR)** — İndirme, kurulum, ilk açılış sihirbazı, pil ayarları ve 2 dakikada bağlanma.
-2. **[Bağlantı Modları ve Diğer Cihazlar](Baglanti-Modlari-ve-Cihazlar-TR)** — Wi-Fi vs USB Doğrudan vs USB ADB, TUN vs Sistem Proxy, Wi-Fi Tekrarlayıcı, VPN paylaşımı ve iPhone/Mac/Konsol/TV kurulumu.
-3. **[DPI Engel Aşma, SplitWire ve Performans](DPI-SplitWire-ve-Performans-TR)** — Canlı ön ayar değişimi, operatör strateji testi, SplitWire çift ağ modu, Oyun ön ayarı, Bağlantı Stabilizasyonu, profiller ve otomasyon.
-4. **[Sorun Giderme ve Sık Sorulan Sorular](Sorun-Giderme-ve-SSS-TR)** — Tüm Windows/Android hata kodları, Ağ Doktoru, Xiaomi/Samsung arka plan ayarları, `eduroam`/`GSBWIFI` ve gizlilik yanıtları.
+1. **[Hızlı Başlangıç](Hizli-Baslangic-TR.md)** — İndirme, kurulum, ilk açılış sihirbazı, pil ayarları ve 2 dakikada bağlanma.
+2. **[Bağlantı Modları ve Diğer Cihazlar](Baglanti-Modlari-ve-Cihazlar-TR.md)** — Wi-Fi vs USB Doğrudan vs USB ADB, TUN vs Sistem Proxy, Wi-Fi Tekrarlayıcı, VPN paylaşımı ve iPhone/Mac/Konsol/TV kurulumu.
+3. **[DPI Engel Aşma, SplitWire ve Performans](DPI-SplitWire-ve-Performans-TR.md)** — Canlı ön ayar değişimi, operatör strateji testi, SplitWire çift ağ modu, Oyun ön ayarı, Bağlantı Stabilizasyonu, profiller ve otomasyon.
+4. **[Sorun Giderme ve Sık Sorulan Sorular](Sorun-Giderme-ve-SSS-TR.md)** — Tüm Windows/Android hata kodları, Ağ Doktoru, Xiaomi/Samsung arka plan ayarları, `eduroam`/`GSBWIFI` ve gizlilik yanıtları.
 
-*Geliştirici / kaynak koddan derleme belgeleri için: **[Building from Source (EN)](Building-from-Source)**.*
+*Geliştirici / kaynak koddan derleme belgeleri için: **[Building from Source (EN)](Building-from-Source.md)**.*

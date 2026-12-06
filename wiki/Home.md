@@ -1,6 +1,6 @@
 # AkisLink Wiki
 
-> **[Türkçe Wiki Ana Sayfası →](Ana-Sayfa-TR)** • **Author:** [mazejk](https://github.com/mazejk) • **Latest Release:** [v3.0.0](https://github.com/mazejk/AkisLink/releases/latest) • **License:** GPL-3.0
+> **[Türkçe Wiki Ana Sayfası →](Ana-Sayfa-TR.md)** • **Author:** [mazejk](https://github.com/mazejk) • **Latest Release:** [v3.0.0](https://github.com/mazejk/AkisLink/releases/latest) • **License:** GPL-3.0
 
 **AkisLink** is a free, open-source, rootless internet-sharing suite for **Android** and **Windows** (plus zero-app sharing to **iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, and Smart TVs**). It shares your phone's **Mobile Data**, **Wi-Fi (Repeater)**, or **Active Phone VPN** directly over **Wi-Fi Direct**, **USB Direct (No ADB)**, or **USB ADB**, with optional **live-switchable ByeDPI** bypass. **No remote VPN server is ever used.**
 
@@ -49,18 +49,18 @@ flowchart LR
 ## Wiki Contents
 
 ### English Guides
-1. **[Quick Start](Quick-Start)** — Download, install, run the Setup Wizard, and get online in 2 minutes.
-2. **[Connection Modes & Upstreams](Connection-Modes)** — Wi-Fi Hotspot vs USB Direct (No ADB) vs USB ADB, TUN vs System Proxy, Wi-Fi Repeater, and Phone VPN sharing.
-3. **[Other Devices (No App Needed)](Other-Devices)** — Connect iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, and Smart TVs.
-4. **[DPI Bypass & Live Presets](DPI-Bypass-and-Presets)** — Presets, live hot-swap without disconnecting, Carrier Strategy Tester, and Custom CLI flags.
-5. **[SplitWire & Performance Tuning](SplitWire-and-Performance)** — Include-Only dual-network routing, Gaming preset, MTU/TUN stacks, DNS/DoH, Ad Blocker, and Android Stability Boost.
-6. **[Profiles, Automation & Updates](Profiles-Automation-and-Updates)** — Simple vs Advanced Mode, Setup Wizard, JSON profiles, safety guards, Tasker/MacroDroid, and the 1-click updater.
-7. **[Troubleshooting & FAQ](Troubleshooting-and-FAQ)** — Every Windows & Android error code, Network Doctor, Xiaomi/Samsung battery fixes, `eduroam`/`GSBWIFI`, and privacy FAQ.
-8. **[Building from Source](Building-from-Source)** — Compile Windows `.NET 10` app/service/installer and Android 16 KB aligned APK yourself.
+1. **[Quick Start](Quick-Start.md)** — Download, install, run the Setup Wizard, and get online in 2 minutes.
+2. **[Connection Modes & Upstreams](Connection-Modes.md)** — Wi-Fi Hotspot vs USB Direct (No ADB) vs USB ADB, TUN vs System Proxy, Wi-Fi Repeater, and Phone VPN sharing.
+3. **[Other Devices (No App Needed)](Other-Devices.md)** — Connect iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, and Smart TVs.
+4. **[DPI Bypass & Live Presets](DPI-Bypass-and-Presets.md)** — Presets, live hot-swap without disconnecting, Carrier Strategy Tester, and Custom CLI flags.
+5. **[SplitWire & Performance Tuning](SplitWire-and-Performance.md)** — Include-Only dual-network routing, Gaming preset, MTU/TUN stacks, DNS/DoH, Ad Blocker, and Android Stability Boost.
+6. **[Profiles, Automation & Updates](Profiles-Automation-and-Updates.md)** — Simple vs Advanced Mode, Setup Wizard, JSON profiles, safety guards, Tasker/MacroDroid, and the 1-click updater.
+7. **[Troubleshooting & FAQ](Troubleshooting-and-FAQ.md)** — Every Windows & Android error code, Network Doctor, Xiaomi/Samsung battery fixes, `eduroam`/`GSBWIFI`, and privacy FAQ.
+8. **[Building from Source](Building-from-Source.md)** — Compile Windows `.NET 10` app/service/installer and Android 16 KB aligned APK yourself.
 
 ### Türkçe Rehberler
-- **[Ana Sayfa (Türkçe)](Ana-Sayfa-TR)**
-- **[Hızlı Başlangıç](Hizli-Baslangic-TR)**
-- **[Bağlantı Modları ve Diğer Cihazlar](Baglanti-Modlari-ve-Cihazlar-TR)**
-- **[DPI Engel Aşma, SplitWire ve Performans](DPI-SplitWire-ve-Performans-TR)**
-- **[Sorun Giderme ve Sık Sorulan Sorular](Sorun-Giderme-ve-SSS-TR)**
+- **[Ana Sayfa (Türkçe)](Ana-Sayfa-TR.md)**
+- **[Hızlı Başlangıç](Hizli-Baslangic-TR.md)**
+- **[Bağlantı Modları ve Diğer Cihazlar](Baglanti-Modlari-ve-Cihazlar-TR.md)**
+- **[DPI Engel Aşma, SplitWire ve Performans](DPI-SplitWire-ve-Performans-TR.md)**
+- **[Sorun Giderme ve Sık Sorulan Sorular](Sorun-Giderme-ve-SSS-TR.md)**

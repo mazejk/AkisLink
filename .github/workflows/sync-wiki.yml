@@ -30,6 +30,11 @@ jobs:
           fi
           find wiki-remote -maxdepth 1 -name '*.md' -delete
           cp wiki/*.md wiki-remote/
+          python3 -c 'import glob, re
+          for path in glob.glob("wiki-remote/*.md"):
+              text = open(path, encoding="utf-8").read()
+              text = re.sub(r"\]\(([A-Za-z0-9_-]+)\.md(#[^)]*)?\)", r"](\1\2)", text)
+              open(path, "w", encoding="utf-8").write(text)'
           cd wiki-remote
           git config user.name "mazejk"
           git config user.email "mazejk@users.noreply.github.com"

@@ -13,6 +13,12 @@ try {
     }
     Get-ChildItem -Path $tmp -Filter '*.md' | Remove-Item -Force
     Copy-Item -Path (Join-Path $wikiSource '*.md') -Destination $tmp -Force
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    Get-ChildItem -Path $tmp -Filter '*.md' | ForEach-Object {
+        $text = [IO.File]::ReadAllText($_.FullName, $utf8NoBom)
+        $rewritten = [regex]::Replace($text, '\]\(([A-Za-z0-9_-]+)\.md(#[^)]*)?\)', ']($1$2)')
+        [IO.File]::WriteAllText($_.FullName, $rewritten, $utf8NoBom)
+    }
 
     Push-Location $tmp
     try {

@@ -1,6 +1,6 @@
 # Building from Source
 
-> **[← Home](Home)** • **Repository:** [github.com/mazejk/AkisLink](https://github.com/mazejk/AkisLink)
+> **[← Home](Home.md)** • **Repository:** [github.com/mazejk/AkisLink](https://github.com/mazejk/AkisLink)
 
 All AkisLink binaries can be built cleanly from source with zero hidden blobs. Version metadata (`version`, `versionCode`, `assemblyVersion`, and pinned `singBoxVersion` / `singBoxRevision`) lives centrally in [`version.json`](https://github.com/mazejk/AkisLink/blob/main/version.json).
 

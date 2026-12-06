@@ -1,6 +1,6 @@
 # Sorun Giderme ve Sık Sorulan Sorular (Türkçe)
 
-> **[← Türkçe Ana Sayfa](Ana-Sayfa-TR)** • **[English Troubleshooting & FAQ](Troubleshooting-and-FAQ)**
+> **[← Türkçe Ana Sayfa](Ana-Sayfa-TR.md)** • **[English Troubleshooting & FAQ](Troubleshooting-and-FAQ.md)**
 
 ---
 

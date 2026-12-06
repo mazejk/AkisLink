@@ -1,6 +1,6 @@
 # Bağlantı Modları ve Diğer Cihazlar (Türkçe)
 
-> **[← Türkçe Ana Sayfa](Ana-Sayfa-TR)** • **[English Connection Modes](Connection-Modes)** • **[English Other Devices](Other-Devices)**
+> **[← Türkçe Ana Sayfa](Ana-Sayfa-TR.md)** • **[English Connection Modes](Connection-Modes.md)** • **[English Other Devices](Other-Devices.md)**
 
 ---
 
