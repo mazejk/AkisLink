@@ -70,6 +70,7 @@ class HotspotService : LifecycleService() {
     private var borrowGroup = false
     private var strategy = HotspotConfig.STRATEGY_DIRECT
     private var bypass = false
+    private var customArgs = ""
     private var testUdp = false
     private var password = ""
     private var cpuLock: PowerManager.WakeLock? = null
@@ -84,6 +85,7 @@ class HotspotService : LifecycleService() {
         sessionState = SessionState(phase, error, technical)
         record("${phase.name}${if (error.isEmpty()) "" else " [$error]"}")
         foreground()
+        HotspotTileService.requestRefresh(this)
     }
     private fun cancelMobileLostGrace() {
         mobileLostTask?.let { main.removeCallbacks(it) }
@@ -137,6 +139,7 @@ class HotspotService : LifecycleService() {
         borrowGroup = intent.getBooleanExtra("borrow_group", false)
         strategy = intent.getIntExtra("strategy", savedConfig.strategy).coerceIn(0, HotspotConfig.MAX_STRATEGY)
         bypass = intent.getBooleanExtra("bypass", strategy != HotspotConfig.STRATEGY_DIRECT)
+        customArgs = intent.getStringExtra("custom_args") ?: savedConfig.customArgs
         testUdp = BuildConfig.DEBUG && intent.getBooleanExtra("test_udp", false)
         report("Waiting for mobile data…")
         transition(SessionPhase.WAIT_MOBILE)
@@ -324,7 +327,7 @@ class HotspotService : LifecycleService() {
         lifecycleScope.launch {
             try {
                 engine.setMobileNetwork(mobile.networkHandle)
-                val args = HotspotConfig.buildEngineArgs(address, PORT, strategy, bypass)
+                val args = HotspotConfig.buildEngineArgs(address, PORT, strategy, bypass, customArgs)
                 check(engine.prepareProxy(ByeDpiProxyCmdPreferences(args))) { "Proxy socket could not be opened" }
                 cpuLock = getSystemService(PowerManager::class.java)
                     .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AkisLink:Sharing").apply { acquire() }
@@ -382,6 +385,7 @@ class HotspotService : LifecycleService() {
             if (!keepMessage) report("Stopped")
             sessionState = failure ?: SessionState()
             record(sessionState.phase.name)
+            HotspotTileService.requestRefresh(this@HotspotService)
             stopForeground(STOP_FOREGROUND_REMOVE); stopping = false; stopSelf()
         }
     }

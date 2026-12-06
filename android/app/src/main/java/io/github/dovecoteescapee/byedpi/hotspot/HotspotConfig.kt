@@ -1,9 +1,16 @@
 package io.github.dovecoteescapee.byedpi.hotspot
 
+import io.github.dovecoteescapee.byedpi.utility.shellSplit
 import java.util.Locale
 
-data class HotspotConfig(val name: String, val password: String, val band: Int,
-                         val strategy: Int, val bypass: Boolean) {
+data class HotspotConfig(
+    val name: String,
+    val password: String,
+    val band: Int,
+    val strategy: Int,
+    val bypass: Boolean,
+    val customArgs: String = ""
+) {
     companion object {
         const val PRESET_DEFAULT = 0
         const val PRESET_OOB = 1
@@ -14,12 +21,36 @@ data class HotspotConfig(val name: String, val password: String, val band: Int,
         const val STRATEGY_OOB = 8
         const val STRATEGY_SMART_AUTO_OOB = 13
         const val STRATEGY_OOB_UDP_FAKE = 14
-        const val MAX_STRATEGY = 14
+        const val STRATEGY_CUSTOM_CLI = 15
+        const val MAX_STRATEGY = 15
 
         const val DEFAULT_MAX_CONNECTIONS = 2048
         const val DEFAULT_BUFFER_SIZE = 65536
+        private const val MAX_CUSTOM_ARGS_LENGTH = 256
 
-        fun strategyFlags(strategy: Int, bypass: Boolean): Array<String> {
+        private val forbiddenLongFlags = setOf("--ip", "--port", "--protect-path", "--help", "--version")
+        private val forbiddenShortFlags = setOf('i', 'p', 'P', 'h', 'v')
+
+        fun parseAndValidateCustomArgs(raw: String): List<String> {
+            val trimmed = raw.trim()
+            require(trimmed.length <= MAX_CUSTOM_ARGS_LENGTH) { "CUSTOM_ARGS" }
+            require(trimmed.none { it.code < 32 || it.code == 127 }) { "CUSTOM_ARGS" }
+            if (trimmed.isEmpty()) return emptyList()
+            val tokens = shellSplit(trimmed)
+            require(tokens.isNotEmpty() && tokens.first().startsWith("-")) { "CUSTOM_ARGS" }
+            for (token in tokens) {
+                if (token.startsWith("--")) {
+                    val flagName = token.substringBefore('=')
+                    require(flagName !in forbiddenLongFlags) { "CUSTOM_ARGS" }
+                } else if (token.startsWith("-") && token.length >= 2) {
+                    val shortFlag = token[1]
+                    require(shortFlag !in forbiddenShortFlags) { "CUSTOM_ARGS" }
+                }
+            }
+            return tokens
+        }
+
+        fun strategyFlags(strategy: Int, bypass: Boolean, customArgs: String = ""): Array<String> {
             val effective = if (bypass) strategy else STRATEGY_DIRECT
             return when (effective) {
                 0 -> arrayOf("--disorder", "1")
@@ -36,18 +67,25 @@ data class HotspotConfig(val name: String, val password: String, val band: Int,
                 12 -> arrayOf("--split", "1", "--split", "2+s")
                 STRATEGY_SMART_AUTO_OOB -> arrayOf("--auto", "torst,redirect,ssl_err", "--oob", "1")
                 STRATEGY_OOB_UDP_FAKE -> arrayOf("--oob", "1", "--udp-fake", "3")
+                STRATEGY_CUSTOM_CLI -> parseAndValidateCustomArgs(customArgs).toTypedArray()
                 else -> emptyArray()
             }
         }
 
-        fun buildEngineArgs(address: String, port: Int, strategy: Int, bypass: Boolean): Array<String> =
+        fun buildEngineArgs(
+            address: String,
+            port: Int,
+            strategy: Int,
+            bypass: Boolean,
+            customArgs: String = ""
+        ): Array<String> =
             arrayOf(
                 "ciadpi",
                 "--ip", address,
                 "--port", "$port",
                 "--max-conn", "$DEFAULT_MAX_CONNECTIONS",
                 "--buf-size", "$DEFAULT_BUFFER_SIZE"
-            ) + strategyFlags(strategy, bypass)
+            ) + strategyFlags(strategy, bypass, customArgs)
 
         fun formatBytes(bytes: Long): String {
             val safe = bytes.coerceAtLeast(0L)
@@ -71,6 +109,12 @@ data class HotspotConfig(val name: String, val password: String, val band: Int,
         require(name.matches(Regex("DIRECT-(?:AL|SW)-[A-Za-z0-9 _-]{1,22}"))) { "NAME" }
         require(password.length in 8..63 && password.all { it.code in 32..126 }) { "PASSWORD" }
         require(band in 0..2 && strategy in 0..MAX_STRATEGY) { "OPTIONS" }
+        if (bypass && strategy == STRATEGY_CUSTOM_CLI) {
+            val parsed = parseAndValidateCustomArgs(customArgs)
+            require(parsed.isNotEmpty()) { "CUSTOM_ARGS" }
+        } else if (customArgs.isNotBlank()) {
+            parseAndValidateCustomArgs(customArgs)
+        }
     }
 
     // Never include the password in logs, reports or exception messages.

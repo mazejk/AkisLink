@@ -12,10 +12,16 @@ import android.graphics.drawable.GradientDrawable
 import android.os.*
 import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.widget.*
 import io.github.dovecoteescapee.byedpi.BuildConfig
 import io.github.dovecoteescapee.byedpi.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
 
@@ -25,7 +31,7 @@ class HotspotActivity : Activity() {
             "Disorder", "Split", "Direct", "Disorder + TLS split", "Split + TLS split",
             "SNI split", "SNI disorder", "Fake packet (TTL 3)", "OOB split", "Reverse OOB split",
             "Fake packet (TTL 8)", "TLS record split", "Multiple splits",
-            "Smart Auto OOB", "OOB + UDP fake"
+            "Smart Auto OOB", "OOB + UDP fake", "Custom CLI flags"
         )
     }
     private lateinit var settings: HotspotSettings
@@ -42,16 +48,21 @@ class HotspotActivity : Activity() {
     private lateinit var preset: Spinner
     private lateinit var band: Spinner
     private lateinit var strategy: Spinner
+    private lateinit var customArgsLabel: TextView
+    private lateinit var customArgs: EditText
     private lateinit var bypass: Switch
     private lateinit var mode: Spinner
     private lateinit var scroll: ScrollView
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var page = 0
     private var advancedVisible = false
+    private var testingStrategies = false
     private var draftName = ""
     private var draftPassword = ""
     private var draftBand = 0
     private var draftStrategy = HotspotConfig.STRATEGY_DIRECT
     private var draftBypass = false
+    private var draftCustomArgs = ""
     private var draftMode = 0
     private var foregroundColor = Color.BLACK
     private var cardColor = Color.WHITE
@@ -73,6 +84,7 @@ class HotspotActivity : Activity() {
             draftBand = state.getInt("draftBand", draftBand)
             draftStrategy = state.getInt("draftStrategy", draftStrategy)
             draftBypass = state.getBoolean("draftBypass", draftBypass)
+            draftCustomArgs = state.getString("draftCustomArgs", draftCustomArgs)
             draftMode = state.getInt("draftMode", draftMode)
         }
         buildScreen()
@@ -86,16 +98,23 @@ class HotspotActivity : Activity() {
     private fun loadSaved() {
         val saved = settings.config
         draftName = saved.name.removePrefix("DIRECT-AL-").removePrefix("DIRECT-SW-"); draftPassword = saved.password
-        draftBand = saved.band; draftStrategy = saved.strategy; draftBypass = saved.bypass
+        draftBand = saved.band; draftStrategy = saved.strategy; draftBypass = saved.bypass; draftCustomArgs = saved.customArgs
     }
     private fun captureDraft() {
         if (!::name.isInitialized) return
         draftName = name.text.toString(); draftPassword = password.text.toString()
         draftBand = band.selectedItemPosition; draftStrategy = strategy.selectedItemPosition
-        draftBypass = bypass.isChecked; draftMode = mode.selectedItemPosition
+        draftBypass = bypass.isChecked; draftCustomArgs = customArgs.text.toString()
+        draftMode = mode.selectedItemPosition
     }
-    private fun draft() = HotspotConfig("DIRECT-AL-${name.text.toString().trim()}", password.text.toString(),
-        band.selectedItemPosition, strategy.selectedItemPosition, bypass.isChecked)
+    private fun draft() = HotspotConfig(
+        "DIRECT-AL-${name.text.toString().trim()}",
+        password.text.toString(),
+        band.selectedItemPosition,
+        strategy.selectedItemPosition,
+        bypass.isChecked,
+        customArgs.text.toString().trim()
+    )
     private fun label(parent: LinearLayout, value: String, size: Float = 15f): TextView = TextView(this).apply {
         text = value; textSize = size; setTextColor(foregroundColor); setPadding(0, dp(6), 0, dp(6)); parent.addView(this)
     }
@@ -139,18 +158,159 @@ class HotspotActivity : Activity() {
             else -> return
         }
         strategy.setSelection(draftStrategy); bypass.isChecked = draftBypass
+        updateCustomArgsVisibility()
         updateStatus()
+    }
+    private fun updateCustomArgsVisibility() {
+        val visible = strategy.selectedItemPosition == HotspotConfig.STRATEGY_CUSTOM_CLI
+        val modeVis = if (visible) View.VISIBLE else View.GONE
+        customArgsLabel.visibility = modeVis
+        customArgs.visibility = modeVis
     }
     private fun isBatteryOptimized(): Boolean {
         val pm = getSystemService(PowerManager::class.java) ?: return false
         return !pm.isIgnoringBatteryOptimizations(packageName)
+    }
+    private fun showWifiQrDialog() {
+        val ssid = if (HotspotService.isActive) HotspotService.hotspotName else settings.name
+        val pass = if (HotspotService.isActive) HotspotService.hotspotPassword.ifEmpty { settings.password } else settings.password
+        val payload = HotspotQr.wifiPayload(ssid, pass)
+        val bitmap = HotspotQr.renderBitmap(payload, dp(240).coerceAtLeast(420))
+        if (bitmap == null) {
+            toast(t("Could not generate QR code.", "QR kodu oluşturulamadı."))
+            return
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(16), dp(20), dp(8))
+        }
+        box.addView(ImageView(this).apply {
+            setImageBitmap(bitmap)
+            contentDescription = t("Wi-Fi QR code", "Wi-Fi QR kodu")
+        }, LinearLayout.LayoutParams(dp(240), dp(240)))
+        box.addView(TextView(this).apply {
+            text = "$ssid\n" + t(
+                "Scan from another device's camera to join this Wi-Fi network. This QR code contains your Wi-Fi password.",
+                "Bu Wi-Fi ağına katılmak için diğer cihazın kamerasıyla tarayın. Bu QR kodu Wi-Fi parolanızı içerir."
+            )
+            textSize = 13f
+            setPadding(0, dp(12), 0, 0)
+        })
+        AlertDialog.Builder(this)
+            .setTitle(t("Wi-Fi QR pairing", "Wi-Fi QR eşleştirme"))
+            .setView(box)
+            .setPositiveButton(t("Close", "Kapat"), null)
+            .show()
+    }
+    private fun showStrategyTesterDialog() {
+        if (HotspotService.isActive) {
+            toast(t("Stop the hotspot first before running the strategy test.", "Yöntem testini çalıştırmadan önce erişim noktasını durdurun."))
+            return
+        }
+        if (testingStrategies) return
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+        }
+        val hostInput = EditText(this).apply {
+            setSingleLine()
+            setText(StrategyTester.defaultTargets[0])
+            hint = "discord.com"
+        }
+        container.addView(TextView(this).apply {
+            text = t(
+                "Enter a target HTTPS domain to benchmark bypass strategies directly over mobile data:",
+                "Engel aşma yöntemlerini doğrudan mobil veri üzerinden test etmek için hedef HTTPS alan adını girin:"
+            )
+        })
+        container.addView(hostInput)
+        val quickRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (domain in StrategyTester.defaultTargets) {
+            quickRow.addView(Button(this).apply {
+                text = domain.removePrefix("www.")
+                isAllCaps = false
+                setOnClickListener { hostInput.setText(domain) }
+            })
+        }
+        container.addView(quickRow)
+        AlertDialog.Builder(this)
+            .setTitle(t("Test DPI strategies", "DPI yöntemlerini test et"))
+            .setView(container)
+            .setPositiveButton(t("Start test", "Testi başlat")) { _, _ ->
+                runStrategyBenchmark(hostInput.text.toString())
+            }
+            .setNegativeButton(t("Cancel", "İptal"), null)
+            .show()
+    }
+    private fun runStrategyBenchmark(rawHost: String) {
+        val cleanHost = runCatching { StrategyTester.sanitizeTargetHost(rawHost) }.getOrElse {
+            toast(t("Enter a valid domain such as discord.com.", "discord.com gibi geçerli bir alan adı girin."))
+            return
+        }
+        testingStrategies = true
+        val progressText = TextView(this).apply {
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+            text = t("Requesting mobile data…", "Mobil veri isteniyor…")
+        }
+        val progressDialog = AlertDialog.Builder(this)
+            .setTitle(t("Testing $cleanHost", "$cleanHost test ediliyor"))
+            .setView(progressText)
+            .setCancelable(false)
+            .show()
+        uiScope.launch {
+            val outcome = runCatching {
+                StrategyTester.runSuite(this@HotspotActivity, cleanHost, settings.language) { idx, total, name ->
+                    progressText.text = t("Testing ($idx/$total): $name…", "Test ediliyor ($idx/$total): $name…")
+                }
+            }
+            progressDialog.dismiss()
+            testingStrategies = false
+            outcome.onFailure { err ->
+                toast(t("Strategy test failed: ${err.message}", "Yöntem testi başarısız: ${err.message}"))
+            }.onSuccess { results ->
+                val recommended = StrategyTester.pickRecommended(results)
+                val summary = StringBuilder()
+                for (r in results) {
+                    val mark = if (r.passed) "✓ ${r.latencyMs} ms" else "✗ ${r.detail}"
+                    summary.append("${r.label}: $mark\n")
+                }
+                if (recommended != null) {
+                    summary.append("\n").append(
+                        t("Recommended: ${recommended.label} (${recommended.latencyMs} ms)",
+                            "Önerilen: ${recommended.label} (${recommended.latencyMs} ms)")
+                    )
+                } else {
+                    summary.append("\n").append(
+                        t("No preset succeeded for $cleanHost. Check mobile data or try Custom CLI flags.",
+                            "$cleanHost için hiçbir ön ayar başarılı olmadı. Mobil veriyi kontrol edin veya Özel CLI bayraklarını deneyin.")
+                    )
+                }
+                val builder = AlertDialog.Builder(this@HotspotActivity)
+                    .setTitle(t("Results for $cleanHost", "$cleanHost sonuçları"))
+                    .setMessage(summary.toString())
+                    .setNegativeButton(t("Close", "Kapat"), null)
+                if (recommended != null) {
+                    builder.setPositiveButton(t("Apply recommended", "Önerileni uygula")) { _, _ ->
+                        captureDraft()
+                        draftStrategy = recommended.strategy
+                        draftBypass = recommended.bypass
+                        buildScreen()
+                        if (saveSettings()) {
+                            toast(t("Applied ${recommended.label}.", "${recommended.label} uygulandı."))
+                        }
+                    }
+                }
+                builder.show()
+            }
+        }
     }
     private fun buildScreen() {
         val dark = settings.theme == 2 || (settings.theme == 0 && resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
         foregroundColor = if (dark) Color.rgb(231, 237, 246) else Color.rgb(23, 39, 60)
         cardColor = if (dark) Color.rgb(28, 39, 55) else Color.WHITE
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(24)); setBackgroundColor(if (dark) Color.rgb(15, 23, 36) else Color.rgb(239, 244, 250)) }
-        val brand = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }; root.addView(brand)
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }; root.addView(brand)
         brand.addView(ImageView(this).apply { setImageResource(R.drawable.splitwire_logo); contentDescription = "AkisLink" }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(10) })
         label(brand, "AkisLink", 27f).setTypeface(null, Typeface.BOLD)
         val languageRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; root.addView(languageRow)
@@ -174,10 +334,10 @@ class HotspotActivity : Activity() {
         action = button(connection, "") {
             if (HotspotService.isActive) startService(Intent(this, HotspotService::class.java).setAction("STOP")) else startSharing()
         }
-        label(connection, t("Sharing uses your phone's mobile data. Stop PdaNet sharing before starting.", "Paylaşım telefonunuzun mobil verisini kullanır. Başlatmadan önce PdaNet paylaşımını durdurun."), 13f)
+        label(connection, t("Sharing uses your phone's mobile data. Tip: add the AkisLink tile to Android Quick Settings for 1-tap toggling.", "Paylaşım telefonunuzun mobil verisini kullanır. İpucu: tek dokunuşla açıp kapatmak için AkisLink karesini Android Hızlı Ayarlar'a ekleyin."), 13f)
         val presetCard = card(home)
         label(presetCard, t("Preset", "Ön ayar"), 19f)
-        val initialPreset = HotspotConfig("DIRECT-AL-$draftName", draftPassword, draftBand, draftStrategy, draftBypass).preset
+        val initialPreset = HotspotConfig("DIRECT-AL-$draftName", draftPassword, draftBand, draftStrategy, draftBypass, draftCustomArgs).preset
         preset = spinner(presetCard, arrayOf(
             t("Default", "Varsayılan"),
             t("Default + DPI Bypass", "Varsayılan + DPI engel aşma"),
@@ -190,6 +350,9 @@ class HotspotActivity : Activity() {
         ), 13f)
         button(presetCard, t("Save preset for next start", "Ön ayarı sonraki başlatma için kaydet")) {
             if (saveSettings()) toast(t("Saved. Stop and start the hotspot to apply connection changes.", "Kaydedildi. Bağlantı değişikliklerini uygulamak için erişim noktasını durdurup başlatın."))
+        }
+        button(presetCard, t("Test DPI strategies on my carrier", "Operatörümde DPI yöntemlerini test et")) {
+            showStrategyTesterDialog()
         }
         val settingsPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (page == 1) View.VISIBLE else View.GONE }; root.addView(settingsPage)
         val hotspot = card(settingsPage)
@@ -229,16 +392,20 @@ class HotspotActivity : Activity() {
             t("TLS record split", "TLS kaydı bölme"),
             t("Multiple splits", "Çoklu bölme"),
             t("Smart Auto OOB • bypass only when blocked", "Akıllı Otomatik OOB • yalnızca engelde aş"),
-            t("OOB + UDP fake • experimental voice/QUIC", "OOB + UDP sahte • deneysel ses/QUIC")
+            t("OOB + UDP fake • experimental voice/QUIC", "OOB + UDP sahte • deneysel ses/QUIC"),
+            t("Custom ByeDPI CLI flags • power users", "Özel ByeDPI CLI bayrakları • uzman kullanıcılar")
         ), draftStrategy)
-        label(advanced, t("OOB and Smart Auto OOB are recommended when bypass is needed. Other methods are experiments and may cause stalls. HTTPS certificates remain verified.", "Engel aşma gerektiğinde OOB ve Akıllı Otomatik OOB önerilir. Diğer yöntemler deneyseldir ve takılmalara yol açabilir. HTTPS sertifikaları doğrulanmaya devam eder."), 13f)
+        customArgsLabel = label(advanced, t("Custom ByeDPI flags (e.g. --auto torst,ssl_err --oob 1 --tlsrec 1+s)", "Özel ByeDPI bayrakları (örn. --auto torst,ssl_err --oob 1 --tlsrec 1+s)"), 13f)
+        customArgs = edit(advanced, draftCustomArgs)
+        updateCustomArgsVisibility()
+        label(advanced, t("OOB and Smart Auto OOB are recommended when bypass is needed. Do not pass --ip or --port in Custom CLI.", "Engel aşma gerektiğinde OOB ve Akıllı Otomatik OOB önerilir. Özel CLI içinde --ip veya --port kullanmayın."), 13f)
         label(advanced, t("Connection mode", "Bağlantı modu"))
         mode = spinner(advanced, arrayOf(t("Wi-Fi hotspot • normal use", "Wi-Fi erişim noktası • normal kullanım"), t("USB debugging • TCP test only", "USB hata ayıklama • yalnızca TCP testi"), t("Existing group • diagnostic", "Mevcut grup • tanılama")), draftMode)
         label(advanced, t("USB here is an ADB diagnostic, not a complete USB sharing feature. IPv6 is configured on the PC and needs actual cellular support.", "Buradaki USB bir ADB tanılamasıdır; tam USB paylaşımı değildir. IPv6 PC'de ayarlanır ve gerçek mobil ağ desteği gerektirir."), 13f)
         pending = label(root, "", 14f)
         button(settingsPage, t("Save for next start", "Sonraki başlatma için kaydet")) { if (saveSettings()) toast(t("Saved. Applies on the next hotspot start.", "Kaydedildi. Sonraki erişim noktası başlatmasında uygulanır.")) }
         button(settingsPage, t("Discard unsaved edits", "Kaydedilmemiş değişiklikleri iptal et")) { loadSaved(); buildScreen() }
-        button(settingsPage, t("Restore default tuning (draft)", "Varsayılan ayarları geri yükle (taslak)")) { captureDraft(); draftBand = 0; draftStrategy = HotspotConfig.STRATEGY_DIRECT; draftBypass = false; draftMode = 0; buildScreen() }
+        button(settingsPage, t("Restore default tuning (draft)", "Varsayılan ayarları geri yükle (taslak)")) { captureDraft(); draftBand = 0; draftStrategy = HotspotConfig.STRATEGY_DIRECT; draftBypass = false; draftCustomArgs = ""; draftMode = 0; buildScreen() }
         val appearance = card(settingsPage)
         label(appearance, t("Appearance • applies immediately", "Görünüm • hemen uygulanır"), 19f)
         val theme = spinner(appearance, arrayOf(t("System theme", "Sistem teması"), t("Light", "Açık"), t("Dark", "Koyu")), settings.theme)
@@ -252,9 +419,8 @@ class HotspotActivity : Activity() {
         val help = card(helpPage)
         label(help, t("How AkisLink works", "AkisLink nasıl çalışır"), 21f)
         label(help, t("The phone opens cellular TCP/UDP connections for PC traffic. The Windows app creates a temporary network adapter and sends supported app traffic to this phone. No remote VPN server is used. Stop the PC client before joining GSBWIFI or eduroam.", "Telefon, PC trafiği için mobil ağda TCP/UDP bağlantıları açar. Windows uygulaması geçici bir ağ bağdaştırıcısı oluşturur ve desteklenen uygulama trafiğini bu telefona gönderir. Uzak VPN sunucusu kullanılmaz. GSBWIFI veya eduroam'a bağlanmadan önce PC istemcisini durdurun."))
-        label(help, t("1. Enable mobile data and Wi-Fi; stop PdaNet sharing.\n2. Start this hotspot.\n3. Join the displayed Wi-Fi on the PC.\n4. Open AkisLink on the PC and click Connect.\n5. Use Check connection on the PC to verify internet.", "1. Mobil veriyi ve Wi-Fi'ı açın; PdaNet paylaşımını durdurun.\n2. Bu erişim noktasını başlatın.\n3. PC'den gösterilen Wi-Fi'a bağlanın.\n4. PC'de AkisLink'ı açıp Bağlan'a tıklayın.\n5. İnterneti doğrulamak için PC'de Bağlantıyı kontrol et'i kullanın."))
-        label(help, t("DNS looks up website addresses; public DoH avoids the provider's DNS. Bypass changes selected connection behavior to help reach blocked sites. Neither guarantees every app works. Carrier sharing allowance is still unverified; local traffic totals are not billing counters. Mobile congestion, NAT and signal still affect games and calls.", "DNS web sitesi adreslerini bulur; genel DoH operatör DNS'ini kullanmaz. Engel aşma, engelli sitelere ulaşmak için seçili bağlantı davranışlarını değiştirir. Hiçbiri her uygulamanın çalışacağını garanti etmez. Operatör paylaşım kotası hâlâ doğrulanmadı; yerel trafik toplamları faturalama sayaçları değildir. Mobil yoğunluk, NAT ve sinyal oyunları ve aramaları etkilemeye devam eder."))
-        label(help, t("Wi-Fi band affects the local link. IPv6 helps only when supported by mobile internet; keep the PC default IPv4 if unsure. General ICMP/inbound/multicast forwarding is not provided.", "Wi-Fi bandı yerel bağlantıyı etkiler. IPv6 yalnızca mobil internette destekleniyorsa yararlıdır; emin değilseniz PC'nin IPv4 varsayılanını koruyun. Genel ICMP/gelen bağlantı/çok noktaya yayın iletimi sunulmaz."))
+        label(help, t("1. Enable mobile data and Wi-Fi; stop PdaNet sharing.\n2. Start this hotspot.\n3. Join the displayed Wi-Fi on the PC (or scan the QR code on another device).\n4. Open AkisLink on the PC and click Connect.\n5. Use Check internet on the PC to verify.", "1. Mobil veriyi ve Wi-Fi'ı açın; PdaNet paylaşımını durdurun.\n2. Bu erişim noktasını başlatın.\n3. PC'den gösterilen Wi-Fi'a bağlanın (veya diğer cihazda QR kodunu tarayın).\n4. PC'de AkisLink'ı açıp Bağlan'a tıklayın.\n5. Doğrulamak için PC'de İnterneti kontrol et'i kullanın."))
+        label(help, t("Other devices (macOS/Linux/phones) can also join this Wi-Fi network and point their SOCKS5 proxy to 192.168.49.1:1080.", "Diğer cihazlar (macOS/Linux/telefonlar) da bu Wi-Fi ağına katılıp SOCKS5 proxy olarak 192.168.49.1:1080 adresini kullanabilir."))
         val diagnosticCard = card(helpPage)
         label(diagnosticCard, t("Diagnostics", "Tanılama"), 19f); diagnostics = label(diagnosticCard, "", 13f)
         button(diagnosticCard, t("Copy redacted diagnostics", "Gizli bilgiler çıkarılmış tanılamayı kopyala")) { copy(t("Diagnostics", "Tanılama"), diagnosticReport()) }
@@ -264,6 +430,7 @@ class HotspotActivity : Activity() {
         }
         button(diagnosticCard, t("Open app permissions / battery settings", "Uygulama izinlerini / pil ayarlarını aç")) { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))) }
         label(diagnosticCard, "AkisLink ${BuildConfig.VERSION_NAME}", 13f)
+        button(home, t("Show Wi-Fi QR code", "Wi-Fi QR kodunu göster")) { showWifiQrDialog() }
         button(home, t("Copy current Wi-Fi password", "Mevcut Wi-Fi parolasını kopyala")) {
             copy(t("Hotspot password", "Erişim noktası parolası"), if (HotspotService.isActive) HotspotService.hotspotPassword.ifEmpty { settings.password } else settings.password, true)
         }
@@ -280,7 +447,11 @@ class HotspotActivity : Activity() {
         bypass.setOnCheckedChangeListener { _, _ -> preset.setSelection(draft().preset); updateStatus() }
         strategy.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { preset.setSelection(draft().preset); updateStatus() }
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                updateCustomArgsVisibility()
+                preset.setSelection(draft().preset)
+                updateStatus()
+            }
         }
         lastDiagnosticsText = ""
         scroll = ScrollView(this).apply { addView(root) }; setContentView(scroll); updateStatus()
@@ -347,16 +518,23 @@ class HotspotActivity : Activity() {
         getSystemService(ClipboardManager::class.java).setPrimaryClip(clip); toast(t("Copied", "Kopyalandı"))
     }
     private fun saveSettings(): Boolean {
-        name.error = null; password.error = null
+        name.error = null; password.error = null; customArgs.error = null
         try { settings.save(draft()); captureDraft(); updateStatus(); return true }
         catch (e: IllegalArgumentException) {
             val message = when (e.message) {
                 "NAME" -> t("Use 1–22 English letters, numbers, spaces, - or _.", "1–22 İngilizce harf, rakam, boşluk, - veya _ kullanın.")
                 "PASSWORD" -> t("Use 8–63 printable English characters.", "8–63 yazdırılabilir İngilizce karakter kullanın.")
+                "CUSTOM_ARGS" -> t("Enter valid ByeDPI flags starting with - (do not use --ip, --port, or --protect-path).", "- ile başlayan geçerli ByeDPI bayrakları girin (--ip, --port veya --protect-path kullanmayın).")
                 else -> t("Check the selected options.", "Seçili seçenekleri kontrol edin.")
             }
-            page = 1; captureDraft(); buildScreen()
-            val field = if (e.message == "PASSWORD") password else name
+            page = 1
+            if (e.message == "CUSTOM_ARGS") advancedVisible = true
+            captureDraft(); buildScreen()
+            val field = when (e.message) {
+                "PASSWORD" -> password
+                "CUSTOM_ARGS" -> customArgs
+                else -> name
+            }
             field.error = message; field.requestFocus(); toast(message); return false
         }
     }
@@ -385,6 +563,7 @@ class HotspotActivity : Activity() {
                 .putExtra("usb", mode.selectedItemPosition == 1).putExtra("borrow_group", mode.selectedItemPosition == 2)
                 .putExtra("strategy", if (bypass.isChecked) strategy.selectedItemPosition else HotspotConfig.STRATEGY_DIRECT)
                 .putExtra("bypass", bypass.isChecked)
+                .putExtra("custom_args", customArgs.text.toString().trim())
                 .putExtra("test_udp", BuildConfig.DEBUG && intent.getBooleanExtra("test_udp", false)))
         } catch (e: Exception) { error.text = HotspotText.error(settings.language, "ENGINE_START"); toast(error.text.toString()) }
     }
@@ -400,9 +579,11 @@ class HotspotActivity : Activity() {
         captureDraft(); outState.putInt("page", page)
         outState.putString("draftName", draftName); outState.putString("draftPassword", draftPassword)
         outState.putInt("draftBand", draftBand); outState.putInt("draftStrategy", draftStrategy)
-        outState.putBoolean("draftBypass", draftBypass); outState.putInt("draftMode", draftMode)
+        outState.putBoolean("draftBypass", draftBypass); outState.putString("draftCustomArgs", draftCustomArgs)
+        outState.putInt("draftMode", draftMode)
         super.onSaveInstanceState(outState)
     }
     override fun onResume() { super.onResume(); handler.post(refresh) }
     override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
+    override fun onDestroy() { uiScope.cancel(); super.onDestroy() }
 }

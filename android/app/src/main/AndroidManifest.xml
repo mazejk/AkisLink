@@ -26,5 +26,14 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User started Wi-Fi Direct internet sharing with local DPI bypass" />
         </service>
+        <service android:name=".hotspot.HotspotTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_notification"
+            android:label="AkisLink"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

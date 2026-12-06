@@ -13,17 +13,24 @@ class HotspotSettings(context: Context) {
     val strategy: Int get() = prefs.getInt("strategy", HotspotConfig.STRATEGY_DIRECT)
         .coerceIn(0, HotspotConfig.MAX_STRATEGY)
     val bypass: Boolean get() = prefs.getBoolean("bypass", false)
+    val customArgs: String get() = prefs.getString("customArgs", "") ?: ""
     var language: String
         get() = prefs.getString("language", if (Locale.getDefault().language == "tr") "tr" else "en")!!
         set(value) { prefs.edit().putString("language", if (value == "tr") "tr" else "en").apply() }
     var theme: Int
         get() = prefs.getInt("theme", 0).coerceIn(0, 2)
         set(value) { prefs.edit().putInt("theme", value.coerceIn(0, 2)).apply() }
-    val config: HotspotConfig get() = HotspotConfig(name, password, band, strategy, bypass)
-    fun save(name: String, password: String, band: Int, strategy: Int, bypass: Boolean) {
-        HotspotConfig(name, password, band, strategy, bypass).validate()
-        prefs.edit().putString("name", name).putString("password", password).putInt("band", band)
-            .putInt("strategy", strategy).putBoolean("bypass", bypass).apply()
+    val config: HotspotConfig get() = HotspotConfig(name, password, band, strategy, bypass, customArgs)
+    fun save(name: String, password: String, band: Int, strategy: Int, bypass: Boolean, customArgs: String = "") {
+        HotspotConfig(name, password, band, strategy, bypass, customArgs).validate()
+        prefs.edit()
+            .putString("name", name)
+            .putString("password", password)
+            .putInt("band", band)
+            .putInt("strategy", strategy)
+            .putBoolean("bypass", bypass)
+            .putString("customArgs", customArgs.trim())
+            .apply()
     }
-    fun save(config: HotspotConfig) = save(config.name, config.password, config.band, config.strategy, config.bypass)
+    fun save(config: HotspotConfig) = save(config.name, config.password, config.band, config.strategy, config.bypass, config.customArgs)
 }
