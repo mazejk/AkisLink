@@ -11,8 +11,9 @@
     <AssemblyName>AkisLink</AssemblyName>
     <ApplicationIcon>..\..\assets\akislink.ico</ApplicationIcon>
     <Product>AkisLink</Product>
-    <Company>AkisLink</Company>
-    <Description>AkisLink phone-to-PC internet sharing client</Description>
+    <Authors>mazejk</Authors>
+    <Company>mazejk</Company>
+    <Description>AkisLink phone-to-PC internet sharing client by mazejk</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\AkisLink.Core\AkisLink.Core.csproj" />

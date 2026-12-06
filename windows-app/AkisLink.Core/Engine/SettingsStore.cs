@@ -38,7 +38,7 @@ public static class SettingsStore
 
     public static AppSettings CreateDefaults() => new()
     {
-        Language = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("tr", StringComparison.OrdinalIgnoreCase) ? "tr" : "en"
+        Language = "en"
     };
 
     public static (AppSettings Settings, bool LoadWarning) Load(string path)

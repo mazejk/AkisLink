@@ -23,7 +23,7 @@ $script:settings=@{
     blockQuic=$false
     dataSaver=$false
     bypassApps=''
-    language=$(if([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'tr'){'tr'}else{'en'})
+    language='en'
     minimizeToTray=$true
     theme='system'
 }
@@ -259,7 +259,7 @@ $paste=Button $advancedPanel 'Paste phone setup' 'Telefon kurulumunu yapıştır
 $saveRow=Row $advancedPanel;$save=Button $saveRow 'Save for next connection' 'Sonraki bağlantı için kaydet';$discard=Button $saveRow 'Discard edits' 'Düzenlemeleri iptal et'
 $null=Label $settingsPage 'Language and theme apply immediately. Draft edits stay intact.' 'Dil ve tema hemen uygulanır. Taslak değişiklikler korunur.' 60 12
 $null=Label $help 'A few steps to get online' 'Bağlanmak için birkaç adım' 40 27
-$null=Label $help '1. Stop PdaNet sharing. Enable mobile data and Wi-Fi.\n2. Start sharing in AkisLink on the phone.\n3. Join the displayed Wi-Fi network on this PC.\n4. Click Connect and allow the Windows administrator prompt.\n5. Check internet, then try your apps.' '1. PdaNet paylaşımını durdurun. Mobil veriyi ve Wi-Fi''ı açın.\n2. Telefonda AkisLink paylaşımını başlatın.\n3. PC''den gösterilen Wi-Fi ağına katılın.\n4. Bağlan''a tıklayıp Windows yönetici isteğine izin verin.\n5. İnterneti kontrol edip uygulamalarınızı deneyin.' 170
+$null=Label $help '1. Enable mobile data and Wi-Fi.\n2. Start sharing in AkisLink on the phone.\n3. Join the displayed Wi-Fi network on this PC.\n4. Click Connect and allow the Windows administrator prompt.\n5. Check internet, then try your apps.' '1. Mobil veriyi ve Wi-Fi''ı açın.\n2. Telefonda AkisLink paylaşımını başlatın.\n3. PC''den gösterilen Wi-Fi ağına katılın.\n4. Bağlan''a tıklayıp Windows yönetici isteğine izin verin.\n5. İnterneti kontrol edip uygulamalarınızı deneyin.' 170
 $guideCard=Card $help
 $null=Label $guideCard 'What AkisLink does' 'AkisLink ne yapar' 32 17
 $null=Label $guideCard 'Windows creates a temporary network adapter. The phone forwards TCP and UDP through mobile data, without a remote VPN server. DNS over HTTPS runs through the phone with certificate verification. DPI bypass is optional and selected on the phone.' 'Windows geçici bir ağ bağdaştırıcısı oluşturur. Telefon, TCP ve UDP''yi uzak VPN sunucusu olmadan mobil veriden iletir. Sertifika doğrulamalı HTTPS üzerinden DNS, telefondan çalışır. DPI engel aşma isteğe bağlıdır ve telefondan seçilir.' 110

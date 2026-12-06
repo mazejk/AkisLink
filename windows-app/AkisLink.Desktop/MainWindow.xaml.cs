@@ -197,7 +197,7 @@ public partial class MainWindow : Window
             }
         }
         catch { }
-        return "2.0.0";
+        return "3.0.0";
     }
 
     private void LoadBrandAssets()
@@ -209,7 +209,7 @@ public partial class MainWindow : Window
             BrandImage.Source = bmp;
             Icon = bmp;
         }
-        VersionText.Text = $"{_versionString}\nWindows x64 (Native)";
+        VersionText.Text = $"v{_versionString} • by mazejk\nWindows x64 (Native)";
     }
 
     private void PopulateControlsFromSettings()
@@ -1099,7 +1099,7 @@ public partial class MainWindow : Window
                 : T("Run Network Doctor while connected to verify HTTPS latency, jitter, and UDP voice/gaming reachability.", "HTTPS gecikmesi, jitter ve UDP ses/oyun erişimini doğrulamak için bağlıyken Ağ Doktoru'nu çalıştırın.")
         };
 
-        string diag = $"AkisLink {_versionString} (Native C# WPF)\r\n" +
+        string diag = $"AkisLink v{_versionString} by mazejk (Native C# WPF)\r\n" +
                       T("Mode: ", "Mod: ") + $"{_settings.ConnectionMode} ({_settings.RoutingMode}, stack={_settings.TunStack}, split={_settings.SplitTunnelMode})\r\n" +
                       T("Background service: ", "Arka plan hizmeti: ") + (_serviceAvailable ? "Running" : "Portable UAC") + "\r\n" +
                       T("Engine running: ", "Motor çalışıyor: ") + _active + "\r\n" +

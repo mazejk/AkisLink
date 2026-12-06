@@ -236,13 +236,13 @@ public sealed class SetupWizardWindow : Window
                 _subtitleText.Text = T("Choose your language and look. You can change these anytime.", "Dilinizi ve görünümünüzü seçin. Bunları istediğiniz zaman değiştirebilirsiniz.");
                 _bodyPanel.Children.Add(new TextBlock { Text = "Language / Dil", FontSize = 13, Foreground = (System.Windows.Media.Brush)Resources["Muted"], Margin = new Thickness(0, 4, 0, 6) });
                 var langRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
-                var trBtn = MakeButton("Türkçe", false, _draft.Language == "tr");
-                trBtn.Margin = new Thickness(0, 0, 10, 0);
-                trBtn.Click += (_, _) => { _draft.Language = "tr"; UpdateThemeAndRedraw(); };
                 var enBtn = MakeButton("English", false, _draft.Language == "en");
+                enBtn.Margin = new Thickness(0, 0, 10, 0);
                 enBtn.Click += (_, _) => { _draft.Language = "en"; UpdateThemeAndRedraw(); };
-                langRow.Children.Add(trBtn);
+                var trBtn = MakeButton("Türkçe", false, _draft.Language == "tr");
+                trBtn.Click += (_, _) => { _draft.Language = "tr"; UpdateThemeAndRedraw(); };
                 langRow.Children.Add(enBtn);
+                langRow.Children.Add(trBtn);
                 _bodyPanel.Children.Add(langRow);
 
                 _bodyPanel.Children.Add(new TextBlock { Text = T("Theme", "Tema"), FontSize = 13, Foreground = (System.Windows.Media.Brush)Resources["Muted"], Margin = new Thickness(0, 4, 0, 6) });

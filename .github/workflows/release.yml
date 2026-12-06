@@ -199,24 +199,25 @@ jobs:
             IS_PRE="false"
           fi
           cat > release-notes.md <<EOF
-          ## AkisLink ${VER}
+          ## AkisLink v${VER}
 
-          ### Hızlı Kurulum (Türkçe)
-          1. **Windows (Önerilen — Tek Tık Kurulum):** \`AkisLink-${VER}-setup-x64.exe\` dosyasını indirip çalıştırın. *.NET, sing-box veya ekstra kurulum gerekmez!* Kurulumda **"Arka Plan Yönlendirme Hizmetini kur"** kutusunu işaretli bırakırsanız bir daha yönetici onayı çıkmaz. *(Kurulumsuz kullanım için \`windows-portable-x64.zip\` dosyasını açıp \`AkisLink.exe\` çalıştırabilirsiniz.)*
-          2. **Android (Android 10+ ARM64):** İndirdiğiniz \`.apk\` dosyasını telefonunuza kurun.
-          3. **Bağlanın:**
-             - **Wi-Fi Erişim Noktası:** Telefondan başlatın → Windows'ta **Wi-Fi'a katıl** veya normal Wi-Fi'dan bağlanın → **Bağlan**.
-             - **USB Doğrudan (ADB'siz, en hızlı):** Kabloyu takın → telefonda Android USB İnternet Paylaşımı'nı açın → telefondan **USB Doğrudan** başlatın → Windows'ta **USB Doğrudan** → **Bağlan**.
-             - **iPhone / Mac / PlayStation / Switch / Akıllı TV:** Telefonun Wi-Fi ağına katılıp tarayıcıda \`http://192.168.49.1:8080/\` adresini açın.
+          **Author:** [mazejk](https://github.com/mazejk)
+
+          ### Quick Setup (English)
+          1. **Windows (Recommended — 1-Click Installer):** Download and run \`AkisLink-${VER}-setup-x64.exe\`. *No .NET install or separate \`sing-box.exe\` download needed!* Keep **"Install Background Routing Service"** checked to eliminate UAC popups on Connect. *(For portable use, extract \`AkisLink-${VER}-windows-portable-x64.zip\` and run \`AkisLink.exe\`.)*
+          2. **Android (Android 10+ ARM64):** Install the attached \`.apk\` on your phone.
+          3. **Connect:** Pick **Wi-Fi Hotspot**, **USB Direct (No ADB)**, or **USB Cable (ADB)** — or use **System Proxy Only** on locked Windows PCs without Administrator rights.
+          4. **iPhone / Mac / PlayStation / Switch / Smart TV:** Join the phone's Wi-Fi network and open \`http://192.168.49.1:8080/\` in a browser.
 
           ---
 
-          ### Quick Setup (English)
-          1. **Windows (Recommended — 1-Click Installer):** Download and run \`AkisLink-${VER}-setup-x64.exe\`. *No .NET install or separate \`sing-box.exe\` download needed!* Keep **"Install Background Routing Service"** checked to eliminate UAC popups on Connect. *(For portable use, extract \`windows-portable-x64.zip\` and run \`AkisLink.exe\`.)*
-          2. **Android (Android 10+ ARM64):** Install the attached \`.apk\` on your phone.
-          3. **Connect:** Pick **Wi-Fi Hotspot**, **USB Direct (No ADB)**, or **USB Cable (ADB)** — or use **System Proxy Only** on locked Windows PCs without Administrator rights.
+          ### Hızlı Kurulum (Türkçe)
+          1. **Windows (Önerilen — Tek Tık Kurulum):** \`AkisLink-${VER}-setup-x64.exe\` dosyasını indirip çalıştırın. *.NET veya ayrı \`sing-box.exe\` kurulumu gerekmez!* Kurulumda **"Arka Plan Yönlendirme Hizmetini kur"** kutusunu işaretli bırakırsanız bir daha yönetici onayı çıkmaz. *(Kurulumsuz kullanım için \`windows-portable-x64.zip\` dosyasını açıp \`AkisLink.exe\` çalıştırabilirsiniz.)*
+          2. **Android (Android 10+ ARM64):** İndirdiğiniz \`.apk\` dosyasını telefonunuza kurun.
+          3. **Bağlanın:** **Wi-Fi**, **USB Doğrudan (ADB'siz, en hızlı)** veya **USB ADB** seçip bağlanın.
 
           ### Highlights
+          - **English default** across Windows, Android, Setup Wizards, and Windows Installer (with full **Türkçe** support)
           - **First-Run Setup Wizard + Simple / Advanced Mode** on both Windows & Android (calm everyday language in Simple Mode; re-runnable wizard anytime from Settings)
           - **Live Android DPI Preset Hot-Swap** — switch bypass presets while sharing without disconnecting Wi-Fi or USB!
           - **8-character readable Wi-Fi passwords**, **Android Sharing Stability Boost** (prioritized forwarding, cellular keep-alive, 1-tap Data Saver shortcut), **Named Profiles & JSON Import/Export**, per-section resets + confirmed Factory Reset
@@ -228,7 +229,7 @@ jobs:
           ### Verification & Notices
           - Verify checksums using \`SHA256SUMS.txt\`.
           - The Windows installer is currently unsigned (Windows SmartScreen may show "More info → Run anyway").
-          - Licensed under GPL-3.0; includes official \`sing-box\` (GPL-3.0-or-later) and modified \`ByeDPI\` (MIT).
+          - Authored by **mazejk** and licensed under GPL-3.0; includes official \`sing-box\` (GPL-3.0-or-later) and modified \`ByeDPI\` (MIT).
           EOF
 
           PRE_FLAG=""

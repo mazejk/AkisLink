@@ -14,7 +14,6 @@ Its full upstream source archive at that revision accompanies this release.
 Source: https://github.com/SagerNet/sing-box/tree/af6e64c3b69e6132ebaee0e1a3d24e93903f6709
 Release: https://github.com/SagerNet/sing-box/releases/tag/v1.14.2
 Go dependency versions and notices are recorded in its go.mod/go.sum and source.
-No PdaNet APK, code, credentials or branding is distributed.
 
 The custom Windows launcher/client and packaging scripts are released under
 GPL-3.0-or-later; the GPL text is included. The shared logo was generated for this

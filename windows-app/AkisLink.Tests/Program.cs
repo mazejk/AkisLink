@@ -128,6 +128,7 @@ internal static class Program
         Assert(SettingsStore.FormatBytes(1048576).Contains("1") && SettingsStore.FormatBytes(1048576).EndsWith("MB"), "FormatBytes MB failed");
 
         var defaults = SettingsStore.CreateDefaults();
+        Assert(defaults.Language == "en", "Language must default to en");
         Assert(!defaults.DataSaver, "DataSaver must default to false");
         Assert(defaults.SimpleMode, "SimpleMode should default to true");
 
@@ -387,6 +388,7 @@ internal static class Program
         Assert(UpdateChecker.CompareVersions("2.0.0-preview.2", "2.0.0-preview.3") < 0, "preview.2 should be older than preview.3");
         Assert(UpdateChecker.CompareVersions("2.0.0-preview.2", "2.0.0-preview.10") < 0, "preview.2 should be older than preview.10");
         Assert(UpdateChecker.CompareVersions("2.0.0-preview.3", "2.0.0") < 0, "prerelease should be older than stable");
+        Assert(UpdateChecker.CompareVersions("2.0.0-preview.4", "3.0.0") < 0, "2.0.0-preview.4 should upgrade to 3.0.0");
         Assert(UpdateChecker.CompareVersions("2.0.0", "2.0.0") == 0, "equal versions should return 0");
         Assert(UpdateChecker.CompareVersions("2.1.0", "2.0.9") > 0, "2.1.0 should be newer than 2.0.9");
 

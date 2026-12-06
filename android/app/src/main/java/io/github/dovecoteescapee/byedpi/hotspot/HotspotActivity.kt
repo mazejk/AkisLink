@@ -360,15 +360,15 @@ class HotspotActivity : Activity() {
         when (step) {
             0 -> {
                 val options = arrayOf(
-                    "Türkçe • " + t("System theme", "Sistem teması"),
-                    "Türkçe • " + t("Dark theme", "Koyu tema"),
                     "English • System theme",
-                    "English • Dark theme"
+                    "English • Dark theme",
+                    "Türkçe • Sistem teması",
+                    "Türkçe • Koyu tema"
                 )
                 AlertDialog.Builder(this)
                     .setTitle(t("Welcome to AkisLink (1/3)", "AkisLink'e Hoş Geldiniz (1/3)"))
                     .setItems(options) { _, which ->
-                        settings.language = if (which < 2) "tr" else "en"
+                        settings.language = if (which >= 2) "tr" else "en"
                         settings.theme = if (which == 1 || which == 3) 2 else 0
                         publishDynamicShortcuts()
                         buildScreen()
@@ -850,7 +850,7 @@ class HotspotActivity : Activity() {
         val help = card(helpPage)
         label(help, t("How AkisLink works", "AkisLink nasıl çalışır"), 21f)
         label(help, t("The phone opens cellular TCP/UDP connections for PC traffic. The Windows app creates a temporary network adapter and sends supported app traffic to this phone. No remote VPN server is used. Stop the PC client before joining GSBWIFI or eduroam.", "Telefon, PC trafiği için mobil ağda TCP/UDP bağlantıları açar. Windows uygulaması geçici bir ağ bağdaştırıcısı oluşturur ve desteklenen uygulama trafiğini bu telefona gönderir. Uzak VPN sunucusu kullanılmaz. GSBWIFI veya eduroam'a bağlanmadan önce PC istemcisini durdurun."))
-        label(help, t("1. Enable mobile data and Wi-Fi; stop PdaNet sharing.\n2. Start this hotspot.\n3. Join the displayed Wi-Fi on the PC (or scan the QR code on another device).\n4. Open AkisLink on the PC and click Connect.\n5. Use Check internet on the PC to verify.", "1. Mobil veriyi ve Wi-Fi'ı açın; PdaNet paylaşımını durdurun.\n2. Bu erişim noktasını başlatın.\n3. PC'den gösterilen Wi-Fi'a bağlanın (veya diğer cihazda QR kodunu tarayın).\n4. PC'de AkisLink'ı açıp Bağlan'a tıklayın.\n5. Doğrulamak için PC'de İnterneti kontrol et'i kullanın."))
+        label(help, t("1. Enable mobile data and Wi-Fi.\n2. Start this hotspot.\n3. Join the displayed Wi-Fi on the PC (or scan the QR code on another device).\n4. Open AkisLink on the PC and click Connect.\n5. Use Check internet on the PC to verify.", "1. Mobil veriyi ve Wi-Fi'ı açın.\n2. Bu erişim noktasını başlatın.\n3. PC'den gösterilen Wi-Fi'a bağlanın (veya diğer cihazda QR kodunu tarayın).\n4. PC'de AkisLink'ı açıp Bağlan'a tıklayın.\n5. Doğrulamak için PC'de İnterneti kontrol et'i kullanın."))
         label(help, t("Other devices (iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, Smart TVs) can join this Wi-Fi network without installing any app by using HTTP Proxy 192.168.49.1:8080, Auto-Proxy URL http://192.168.49.1:8080/proxy.pac, or SOCKS5 192.168.49.1:1080.", "Diğer cihazlar (iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, Akıllı TV'ler) hiçbir uygulama kurmadan bu Wi-Fi ağına katılıp HTTP Proxy 192.168.49.1:8080, Otomatik Proxy adresi http://192.168.49.1:8080/proxy.pac veya SOCKS5 192.168.49.1:1080 kullanabilir."))
         val diagnosticCard = card(helpPage)
         label(diagnosticCard, t("Diagnostics", "Tanılama"), 19f); diagnostics = label(diagnosticCard, "", 13f)
@@ -867,7 +867,7 @@ class HotspotActivity : Activity() {
                 toast(t("Open https://github.com/mazejk/AkisLink/releases in your browser.", "Tarayıcınızda https://github.com/mazejk/AkisLink/releases adresini açın."))
             }
         }
-        label(diagnosticCard, "AkisLink ${BuildConfig.VERSION_NAME}", 13f)
+        label(diagnosticCard, "AkisLink v${BuildConfig.VERSION_NAME} • Author: mazejk", 13f)
         button(home, t("Show Wi-Fi QR code", "Wi-Fi QR kodunu göster")) { showWifiQrDialog() }
         button(home, t("Other devices (iPhone / Mac / Console)", "Diğer cihazlar (iPhone / Mac / Konsol)")) { showOtherDevicesDialog() }
         button(home, t("Copy current Wi-Fi password", "Mevcut Wi-Fi parolasını kopyala")) {
@@ -966,7 +966,7 @@ class HotspotActivity : Activity() {
     private fun diagnosticReport(): String {
         val session = HotspotService.sessionState
         val frequency = HotspotService.actualFrequency
-        return "AkisLink ${BuildConfig.VERSION_NAME}\n${HotspotText.phase(settings.language, session.phase)}\n" +
+        return "AkisLink v${BuildConfig.VERSION_NAME} (Author: mazejk)\n${HotspotText.phase(settings.language, session.phase)}\n" +
             t("Actual Wi-Fi frequency: ", "Gerçek Wi-Fi frekansı: ") + (if (frequency > 0) "$frequency MHz" else t("unknown", "bilinmiyor")) + "\n" +
             t("Upstream source: ", "İnternet kaynağı: ") + when (HotspotService.activeUpstream) {
                 HotspotConfig.UPSTREAM_WIFI -> t("Wi-Fi Repeater", "Wi-Fi Tekrarlayıcı")

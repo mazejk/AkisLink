@@ -1,8 +1,8 @@
 ; AkisLink Native Windows Installer (Inno Setup 6)
-; Compile with: iscc /DAppVersion=2.0.0-preview.4 /DSourceDir=... /DOutputDir=... packaging\AkisLink.iss
+; Compile with: iscc /DAppVersion=3.0.0 /DSourceDir=... /DOutputDir=... packaging\AkisLink.iss
 
 #ifndef AppVersion
-  #define AppVersion "2.0.0-preview.4"
+  #define AppVersion "3.0.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\releases\stage"
@@ -15,7 +15,7 @@
 AppId={{8D7C4E91-9A36-4E53-9F7B-74C4C5C1D2E9}
 AppName=AkisLink
 AppVersion={#AppVersion}
-AppPublisher=AkisLink Contributors
+AppPublisher=mazejk
 AppPublisherURL=https://github.com/mazejk/AkisLink
 AppSupportURL=https://github.com/mazejk/AkisLink/issues
 DefaultDirName={autopf}\AkisLink
@@ -35,8 +35,8 @@ PrivilegesRequired=admin
 CloseApplications=yes
 
 [Languages]
-Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 
 [CustomMessages]
 english.GroupNetworking=Networking & Startup:

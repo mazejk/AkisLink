@@ -3,7 +3,6 @@ package io.github.dovecoteescapee.byedpi.hotspot
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
 
 data class SavedAndroidProfile(val name: String, val config: HotspotConfig, val transportMode: Int)
 
@@ -34,7 +33,7 @@ class HotspotSettings(context: Context) {
         get() = prefs.getBoolean("setupCompleted", false)
         set(value) { prefs.edit().putBoolean("setupCompleted", value).apply() }
     var language: String
-        get() = prefs.getString("language", if (Locale.getDefault().language == "tr") "tr" else "en")!!
+        get() = prefs.getString("language", "en")!!
         set(value) { prefs.edit().putString("language", if (value == "tr") "tr" else "en").apply() }
     var theme: Int
         get() = prefs.getInt("theme", 0).coerceIn(0, 2)
