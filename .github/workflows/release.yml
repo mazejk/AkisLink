@@ -160,7 +160,7 @@ jobs:
           path: release-android/*.apk
 
   publish-release:
-    name: Create Draft GitHub Release
+    name: Publish GitHub Release
     needs: [build-windows, build-android]
     runs-on: ubuntu-latest
     permissions:
@@ -183,7 +183,7 @@ jobs:
           ls -lh dist/
           cat dist/SHA256SUMS.txt
 
-      - name: Create Draft GitHub Release
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build-windows.outputs.tag }}
@@ -217,12 +217,13 @@ jobs:
           3. **Connect:** Pick **Wi-Fi Hotspot**, **USB Direct (No ADB)**, or **USB Cable (ADB)** — or use **System Proxy Only** on locked Windows PCs without Administrator rights.
 
           ### Highlights
+          - **First-Run Setup Wizard + Simple / Advanced Mode** on both Windows & Android (calm everyday language in Simple Mode; re-runnable wizard anytime from Settings)
+          - **Live Android DPI Preset Hot-Swap** — switch bypass presets while sharing without disconnecting Wi-Fi or USB!
+          - **8-character readable Wi-Fi passwords**, **Android Sharing Stability Boost** (prioritized forwarding, cellular keep-alive, 1-tap Data Saver shortcut), **Named Profiles & JSON Import/Export**, per-section resets + confirmed Factory Reset
+          - **Windows UX upgrades:** Data Saver OFF by default, scroll-safe dropdowns, WorkArea-responsive larger window, live status dot, 1-click in-app updater
           - Native compiled \`.NET 10\` Windows desktop app + optional Background Service (zero repeated UAC prompts) & No-Admin System Proxy mode
           - 3 connection transports: **Wi-Fi Hotspot** (with 1-click Join Wi-Fi & QR), **USB Direct (No ADB / RNDIS)**, and **USB ADB (zero-alloc UoT v2)**
-          - **SplitWire Dual-Network Mode** (route only Discord / selected apps through your phone while keeping the rest on Wi-Fi/Ethernet) + Visual Running-Apps Picker
-          - Built-in **HTTP/HTTPS + PAC + Setup Portal + Apple \`.mobileconfig\`** server on Android (\`:8080\`)
-          - **Wi-Fi Repeater** & **Share Active Phone VPN** upstream options, **Smart Auto-Bypass** + carrier strategy tester
-          - **Network Doctor** (3x HTTPS latency + jitter + RFC 5389 STUN UDP check), live speed graph, Data Saver, Ad/Telemetry Blocker, battery/data/idle guards, and local session history
+          - **SplitWire Dual-Network Mode** + Visual Running-Apps Picker, built-in **HTTP/HTTPS + PAC + Setup Portal + Apple \`.mobileconfig\`** (\`:8080\`), **Wi-Fi Repeater** & **Share Phone VPN**, and **Network Doctor** (HTTPS latency + jitter + STUN UDP)
 
           ### Verification & Notices
           - Verify checksums using \`SHA256SUMS.txt\`.
@@ -235,4 +236,4 @@ jobs:
           gh release create "$TAG" dist/* \
             --title "AkisLink ${VER}" \
             --notes-file release-notes.md \
-            --draft $PRE_FLAG
+            $PRE_FLAG
