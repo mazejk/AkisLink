@@ -1,0 +1,238 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag (leave blank to use v<version.json>)"
+        required: false
+        default: ""
+      prerelease:
+        description: "Mark as pre-release"
+        type: boolean
+        default: true
+
+jobs:
+  build-windows:
+    name: Build Self-Contained Windows Installer & Portable ZIP
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version and tag
+        id: meta
+        shell: powershell
+        run: |
+          $meta = Get-Content -LiteralPath version.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          $ver = [string]$meta.version
+          $tag = "${{ github.event.inputs.tag_name }}"
+          if (-not $tag) {
+            if ("${{ github.ref_type }}" -eq "tag") { $tag = "${{ github.ref_name }}" }
+            else { $tag = "v$ver" }
+          }
+          $cleanVer = $tag.TrimStart('v', 'V')
+          "version=$cleanVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Download official sing-box binary
+        shell: powershell
+        run: |
+          $meta = Get-Content -LiteralPath version.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          $ver = [string]$meta.singBoxVersion
+          $zipName = "sing-box-$ver-windows-amd64.zip"
+          $url = "https://github.com/SagerNet/sing-box/releases/download/v$ver/$zipName"
+          New-Item -ItemType Directory -Path windows\bin -Force | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile "windows\bin\$zipName"
+          Expand-Archive -Path "windows\bin\$zipName" -DestinationPath windows\bin -Force
+          Copy-Item "windows\bin\sing-box-$ver-windows-amd64\sing-box.exe" windows\bin\sing-box.exe -Force
+
+      - name: Build solution and run all C# unit tests + sing-box config check
+        shell: powershell
+        run: |
+          dotnet build windows-app/AkisLink.sln -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\windows-app\AkisLink.Tests\bin\Release\net10.0-windows\AkisLink.Tests.exe --check-singbox .\windows\bin\sing-box.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run compiled WPF UI smoke test
+        shell: powershell
+        run: |
+          $smokeDir = Join-Path $PWD '.tools\release-smoke'
+          New-Item -ItemType Directory -Path $smokeDir -Force | Out-Null
+          $proc = Start-Process -FilePath '.\windows-app\AkisLink.Desktop\bin\Release\net10.0-windows\AkisLink.exe' `
+            -ArgumentList @('--smoke-test', '--smoke-dir', $smokeDir) -Wait -PassThru
+          Get-Content -LiteralPath (Join-Path $smokeDir 'native-smoke-result.txt') -Raw
+          if ($proc.ExitCode -ne 0) { throw "Native WPF smoke test failed." }
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: powershell
+        run: |
+          $found = @('iscc.exe', 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe', 'C:\Program Files\Inno Setup 6\ISCC.exe') |
+            Where-Object { (Get-Command $_ -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $_) } |
+            Select-Object -First 1
+          if (-not $found) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build self-contained Windows Setup EXE & Portable ZIP
+        shell: powershell
+        run: |
+          & .\packaging\Build-WindowsNative.ps1 `
+            -Version "${{ steps.meta.outputs.version }}" `
+            -OutputDirectory (Join-Path $PWD 'release-windows') `
+            -SelfContained -BuildInstaller -RequireSingBox
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            release-windows/*.exe
+            release-windows/*.zip
+
+  build-android:
+    name: Build Android APK (16 KB aligned)
+    needs: build-windows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android NDK and CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;26.1.10909125" \
+            "cmake;3.22.1"
+
+      - name: Run Android unit tests and lint
+        run: |
+          chmod +x android/gradlew
+          ./android/gradlew -p android testDebugUnitTest lintDebug --console=plain --no-daemon
+
+      - name: Build APK (signed release if signing secrets configured, otherwise installable debug APK)
+        env:
+          AKISLINK_SIGNING_STORE_BASE64: ${{ secrets.AKISLINK_SIGNING_STORE_BASE64 }}
+          AKISLINK_SIGNING_PASSWORD: ${{ secrets.AKISLINK_SIGNING_PASSWORD }}
+          AKISLINK_SIGNING_ALIAS: ${{ secrets.AKISLINK_SIGNING_ALIAS }}
+          RELEASE_VER: ${{ needs.build-windows.outputs.version }}
+        run: |
+          mkdir -p release-android
+          if [ -n "$AKISLINK_SIGNING_STORE_BASE64" ] && [ -n "$AKISLINK_SIGNING_PASSWORD" ]; then
+            echo "$AKISLINK_SIGNING_STORE_BASE64" | base64 --decode > /tmp/akislink-release.p12
+            export AKISLINK_SIGNING_STORE=/tmp/akislink-release.p12
+            export AKISLINK_SIGNING_ALIAS="${AKISLINK_SIGNING_ALIAS:-splitwire}"
+            ./android/gradlew -p android assembleRelease --console=plain --no-daemon
+            APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+            APK_OUT="release-android/AkisLink-${RELEASE_VER}.apk"
+          else
+            ./android/gradlew -p android assembleDebug --console=plain --no-daemon
+            APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
+            APK_OUT="release-android/AkisLink-${RELEASE_VER}-android-debug.apk"
+          fi
+          unzip -p "$APK_SRC" lib/arm64-v8a/libbyedpi.so > /tmp/libbyedpi.so
+          readelf -lW /tmp/libbyedpi.so | awk '/LOAD/ { if ($NF != "0x4000") exit 1 }'
+          cp "$APK_SRC" "$APK_OUT"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: release-android/*.apk
+
+  publish-release:
+    name: Create Draft GitHub Release
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-raw
+
+      - name: Assemble release files and SHA256SUMS.txt
+        run: |
+          mkdir -p dist
+          cp dist-raw/release-windows/* dist/
+          cp dist-raw/release-android/* dist/
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist/
+          cat dist/SHA256SUMS.txt
+
+      - name: Create Draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build-windows.outputs.tag }}
+          VER: ${{ needs.build-windows.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PRE: ${{ github.event.inputs.prerelease }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            IS_PRE="$INPUT_PRE"
+          elif [[ "$TAG" == *-* ]]; then
+            IS_PRE="true"
+          else
+            IS_PRE="false"
+          fi
+          cat > release-notes.md <<EOF
+          ## AkisLink ${VER}
+
+          ### Hızlı Kurulum (Türkçe)
+          1. **Windows (Önerilen — Tek Tık Kurulum):** \`AkisLink-${VER}-setup-x64.exe\` dosyasını indirip çalıştırın. *.NET, sing-box veya ekstra kurulum gerekmez!* Kurulumda **"Arka Plan Yönlendirme Hizmetini kur"** kutusunu işaretli bırakırsanız bir daha yönetici onayı çıkmaz. *(Kurulumsuz kullanım için \`windows-portable-x64.zip\` dosyasını açıp \`AkisLink.exe\` çalıştırabilirsiniz.)*
+          2. **Android (Android 10+ ARM64):** İndirdiğiniz \`.apk\` dosyasını telefonunuza kurun.
+          3. **Bağlanın:**
+             - **Wi-Fi Erişim Noktası:** Telefondan başlatın → Windows'ta **Wi-Fi'a katıl** veya normal Wi-Fi'dan bağlanın → **Bağlan**.
+             - **USB Doğrudan (ADB'siz, en hızlı):** Kabloyu takın → telefonda Android USB İnternet Paylaşımı'nı açın → telefondan **USB Doğrudan** başlatın → Windows'ta **USB Doğrudan** → **Bağlan**.
+             - **iPhone / Mac / PlayStation / Switch / Akıllı TV:** Telefonun Wi-Fi ağına katılıp tarayıcıda \`http://192.168.49.1:8080/\` adresini açın.
+
+          ---
+
+          ### Quick Setup (English)
+          1. **Windows (Recommended — 1-Click Installer):** Download and run \`AkisLink-${VER}-setup-x64.exe\`. *No .NET install or separate \`sing-box.exe\` download needed!* Keep **"Install Background Routing Service"** checked to eliminate UAC popups on Connect. *(For portable use, extract \`windows-portable-x64.zip\` and run \`AkisLink.exe\`.)*
+          2. **Android (Android 10+ ARM64):** Install the attached \`.apk\` on your phone.
+          3. **Connect:** Pick **Wi-Fi Hotspot**, **USB Direct (No ADB)**, or **USB Cable (ADB)** — or use **System Proxy Only** on locked Windows PCs without Administrator rights.
+
+          ### Highlights
+          - Native compiled \`.NET 10\` Windows desktop app + optional Background Service (zero repeated UAC prompts) & No-Admin System Proxy mode
+          - 3 connection transports: **Wi-Fi Hotspot** (with 1-click Join Wi-Fi & QR), **USB Direct (No ADB / RNDIS)**, and **USB ADB (zero-alloc UoT v2)**
+          - **SplitWire Dual-Network Mode** (route only Discord / selected apps through your phone while keeping the rest on Wi-Fi/Ethernet) + Visual Running-Apps Picker
+          - Built-in **HTTP/HTTPS + PAC + Setup Portal + Apple \`.mobileconfig\`** server on Android (\`:8080\`)
+          - **Wi-Fi Repeater** & **Share Active Phone VPN** upstream options, **Smart Auto-Bypass** + carrier strategy tester
+          - **Network Doctor** (3x HTTPS latency + jitter + RFC 5389 STUN UDP check), live speed graph, Data Saver, Ad/Telemetry Blocker, battery/data/idle guards, and local session history
+
+          ### Verification & Notices
+          - Verify checksums using \`SHA256SUMS.txt\`.
+          - The Windows installer is currently unsigned (Windows SmartScreen may show "More info → Run anyway").
+          - Licensed under GPL-3.0; includes official \`sing-box\` (GPL-3.0-or-later) and modified \`ByeDPI\` (MIT).
+          EOF
+
+          PRE_FLAG=""
+          if [ "$IS_PRE" = "true" ]; then PRE_FLAG="--prerelease"; fi
+          gh release create "$TAG" dist/* \
+            --title "AkisLink ${VER}" \
+            --notes-file release-notes.md \
+            --draft $PRE_FLAG

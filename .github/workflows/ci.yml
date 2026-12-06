@@ -130,11 +130,23 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      - name: Download official sing-box binary for native tests & bundle
+        shell: powershell
+        run: |
+          $meta = Get-Content -LiteralPath version.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          $ver = [string]$meta.singBoxVersion
+          $zipName = "sing-box-$ver-windows-amd64.zip"
+          $url = "https://github.com/SagerNet/sing-box/releases/download/v$ver/$zipName"
+          New-Item -ItemType Directory -Path windows\bin -Force | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile "windows\bin\$zipName"
+          Expand-Archive -Path "windows\bin\$zipName" -DestinationPath windows\bin -Force
+          Copy-Item "windows\bin\sing-box-$ver-windows-amd64\sing-box.exe" windows\bin\sing-box.exe -Force
+
       - name: Build AkisLink.sln (Release)
         run: dotnet build windows-app/AkisLink.sln -c Release --nologo
 
-      - name: Run C# unit and Named Pipe tests
-        run: .\windows-app\AkisLink.Tests\bin\Release\net10.0-windows\AkisLink.Tests.exe
+      - name: Run C# unit, Named Pipe & sing-box 1.14 config tests
+        run: .\windows-app\AkisLink.Tests\bin\Release\net10.0-windows\AkisLink.Tests.exe --check-singbox .\windows\bin\sing-box.exe
 
       - name: Run compiled WPF UI smoke test
         shell: powershell
@@ -149,7 +161,7 @@ jobs:
       - name: Publish native Windows bundle artifact
         shell: powershell
         run: |
-          & .\packaging\Build-WindowsNative.ps1 -OutputDirectory (Join-Path $PWD '.tools\ci-native-release')
+          & .\packaging\Build-WindowsNative.ps1 -OutputDirectory (Join-Path $PWD '.tools\ci-native-release') -RequireSingBox
 
       - name: Upload native Windows bundle
         uses: actions/upload-artifact@v4

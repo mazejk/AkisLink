@@ -35,13 +35,23 @@ PrivilegesRequired=admin
 CloseApplications=yes
 
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[CustomMessages]
+english.GroupNetworking=Networking & Startup:
+turkish.GroupNetworking=Ağ ve Başlangıç:
+english.TaskInstallService=Install Background Routing Service (no administrator popups when connecting)
+turkish.TaskInstallService=Arka Plan Yönlendirme Hizmetini kur (bağlanırken yönetici onayı çıkmaz)
+english.TaskAutoStart=Start AkisLink minimized in the system tray when Windows starts
+turkish.TaskAutoStart=Windows açıldığında AkisLink'i sistem tepsisinde başlat
+english.StatusInstallService=Installing AkisLink Background Routing Service...
+turkish.StatusInstallService=AkisLink Arka Plan Yönlendirme Hizmeti kuruluyor...
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "installservice"; Description: "Install Background Routing Service (no administrator prompts when connecting)"; GroupDescription: "Networking & Startup:"
-Name: "autostart"; Description: "Start AkisLink minimized in the system tray when Windows starts"; GroupDescription: "Networking & Startup:"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "installservice"; Description: "{cm:TaskInstallService}"; GroupDescription: "{cm:GroupNetworking}"
+Name: "autostart"; Description: "{cm:TaskAutoStart}"; GroupDescription: "{cm:GroupNetworking}"; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -55,8 +65,20 @@ Name: "{autodesktop}\AkisLink"; Filename: "{app}\AkisLink.exe"; Tasks: desktopic
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "AkisLink"; ValueData: """{app}\AkisLink.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-Filename: "{app}\AkisLink.Service.exe"; Parameters: "--install-service"; Flags: runhidden waituntilterminated; Tasks: installservice; StatusMsg: "Installing AkisLink Background Routing Service..."
+Filename: "{app}\AkisLink.Service.exe"; Parameters: "--install-service"; Flags: runhidden waituntilterminated; Tasks: installservice; StatusMsg: "{cm:StatusInstallService}"
 Filename: "{app}\AkisLink.exe"; Description: "{cm:LaunchProgram,AkisLink}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]
 Filename: "{app}\AkisLink.Service.exe"; Parameters: "--uninstall-service"; Flags: runhidden waituntilterminated; RunOnceId: "AkisLinkUninstallService"
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  { Stop any running AkisLink service/engine cleanly before upgrading files }
+  Exec(ExpandConstant('{sys}\sc.exe'), 'stop AkisLinkService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM AkisLink.exe /IM AkisLink.Service.exe /IM sing-box.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(500);
+  Result := '';
+end;
