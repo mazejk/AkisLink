@@ -61,9 +61,16 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _healthCheckCts;
     private CancellationTokenSource? _proxyStartCts;
     private CancellationTokenSource? _updateDownloadCts;
+    private CancellationTokenSource? _silentUpdateCts;
     private string _lastSessionGen = "";
     private string _lastDiagText = "";
     private string _appliedFingerprint = "";
+    private string _lastTraySummary = "";
+    private int _linkProbeTick;
+    private bool _linkProbeBusy;
+    private string _linkReadyEn = "";
+    private string _linkReadyTr = "";
+    private bool _linkReadyHighlight;
     private int _apiPort;
     private string _apiSecret = "";
     private DateTime? _startedUtc;
@@ -173,7 +180,36 @@ public partial class MainWindow : Window
 
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape) _trayPopup?.Hide();
+            if (e.Key == Key.Escape)
+            {
+                _trayPopup?.Hide();
+                return;
+            }
+            if (_modalDialogOpen || _closingInProgress) return;
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                switch (e.Key)
+                {
+                    case Key.D1: case Key.NumPad1: ShowPage(0); e.Handled = true; break;
+                    case Key.D2: case Key.NumPad2: ShowPage(1); e.Handled = true; break;
+                    case Key.D3: case Key.NumPad3: ShowPage(2); e.Handled = true; break;
+                    case Key.D4: case Key.NumPad4: ShowPage(3); e.Handled = true; break;
+                    case Key.Return:
+                        if (!_connectionOpInFlight)
+                        {
+                            e.Handled = true;
+                            ActionBtn_Click(this, new RoutedEventArgs());
+                        }
+                        break;
+                    case Key.T:
+                        if (_active && !_healthChecking)
+                        {
+                            e.Handled = true;
+                            CheckInternetBtn_Click(this, new RoutedEventArgs());
+                        }
+                        break;
+                }
+            }
         };
         Closing += MainWindow_Closing;
         Closed += MainWindow_Closed;
@@ -188,6 +224,7 @@ public partial class MainWindow : Window
         else
         {
             _pollTimer.Start();
+            _ = RunSilentStartupUpdateCheckAsync();
             if (startMinimized)
             {
                 _ = PollTickAsync();
@@ -665,7 +702,10 @@ public partial class MainWindow : Window
 
         if (_trayPopup != null)
         {
-            _trayPopup.OpenButton.Content = T("Open AkisLink", "AkisLink'i aç");
+            _trayPopup.StatusText.Text = string.IsNullOrEmpty(_lastTraySummary)
+            ? (_active ? T("Routing ready", "Yönlendirme hazır") : _pending ? T("Connecting…", "Bağlanıyor…") : T("Disconnected", "Bağlantı kesildi"))
+            : _lastTraySummary;
+        _trayPopup.OpenButton.Content = T("Open AkisLink", "AkisLink'i aç");
             _trayPopup.QuitButton.Content = T("Quit and stop routing", "Çık ve yönlendirmeyi durdur");
         }
 
@@ -876,12 +916,23 @@ public partial class MainWindow : Window
                 TelemetryText.Text = T(
                     $"↓ {SettingsStore.FormatBytes(dlRate)}/s • ↑ {SettingsStore.FormatBytes(ulRate)}/s • Session: {sessionTotal} • Active: {snap.ActiveConnections}{uptime}",
                     $"↓ {SettingsStore.FormatBytes(dlRate)}/s • ↑ {SettingsStore.FormatBytes(ulRate)}/s • Oturum: {sessionTotal} • Aktif: {snap.ActiveConnections}{uptime}");
+                _lastTraySummary = T(
+                    $"Connected • ↓ {SettingsStore.FormatBytes(dlRate)}/s • ↑ {SettingsStore.FormatBytes(ulRate)}/s • {sessionTotal}",
+                    $"Bağlı • ↓ {SettingsStore.FormatBytes(dlRate)}/s • ↑ {SettingsStore.FormatBytes(ulRate)}/s • {sessionTotal}");
                 TelemetryText.Visibility = Visibility.Visible;
                 SparklineBorder.Visibility = Visibility.Visible;
 
                 if (_settings.SessionDataLimitGb > 0)
                 {
                     long limitBytes = _settings.SessionDataLimitGb * 1024L * 1024L * 1024L;
+                    double pct = Math.Min(100.0, (totalBytes * 100.0) / Math.Max(1L, limitBytes));
+                    DataLimitBarBorder.Visibility = Visibility.Visible;
+                    DataLimitProgressBar.Value = pct;
+                    string barColor = pct >= 95.0 ? "#EF4444" : (pct >= 80.0 ? "#F59E0B" : "#31BDE6");
+                    DataLimitProgressBar.Foreground = (SolidColorBrush)new BrushConverter().ConvertFromString(barColor)!;
+                    DataLimitBarText.Text = T(
+                        $"Session data cap: {sessionTotal} / {_settings.SessionDataLimitGb} GB ({pct:0}%)",
+                        $"Oturum veri sınırı: {sessionTotal} / {_settings.SessionDataLimitGb} GB (%{pct:0})");
                     if (totalBytes >= limitBytes)
                     {
                         if (_settings.AutoDisconnectOnLimit)
@@ -900,22 +951,37 @@ public partial class MainWindow : Window
                         }
                     }
                 }
+                else
+                {
+                    DataLimitBarBorder.Visibility = Visibility.Collapsed;
+                }
             }
             else
             {
                 TelemetryText.Visibility = Visibility.Collapsed;
                 SparklineBorder.Visibility = Visibility.Collapsed;
+                DataLimitBarBorder.Visibility = Visibility.Collapsed;
             }
         }
         else if (!_smokeTest)
         {
             TelemetryText.Visibility = Visibility.Collapsed;
             SparklineBorder.Visibility = Visibility.Collapsed;
+            DataLimitBarBorder.Visibility = Visibility.Collapsed;
         }
 
-        if (!_active && !_pending && _settings.AutoConnect && !_smokeTest)
+        if (!_active && !_pending && !_smokeTest)
         {
-            await TryAutoConnectAsync();
+            RefreshLinkReadinessAsync();
+            if (_settings.AutoConnect)
+            {
+                await TryAutoConnectAsync();
+            }
+        }
+        else
+        {
+            _linkReadyEn = "";
+            _linkReadyTr = "";
         }
 
         UpdateUiState(sessionTotal);
@@ -1203,8 +1269,32 @@ public partial class MainWindow : Window
         bool savedPending = _active && !string.IsNullOrEmpty(_appliedFingerprint)
                             && _appliedFingerprint != _settings.ConnectionFingerprint();
         SettingsNoticeText.Text = savedPending
-            ? T("Saved changes are pending. Disconnect and reconnect to apply them.", "Kaydedilen değişiklikler bekliyor. Uygulamak için bağlantıyı kesip yeniden bağlanın.")
+            ? T("Saved changes are pending. Reconnect to apply them.", "Kaydedilen değişiklikler bekliyor. Uygulamak için yeniden bağlanın.")
             : T("Save stages changes for the next connection. Settings lock while connecting.", "Kaydet, değişiklikleri sonraki bağlantı için hazırlar. Bağlanırken ayarlar kilitlenir.");
+        ApplyReconnectBtn.Content = T("Apply & Reconnect now", "Şimdi uygula ve yeniden bağlan");
+        ApplyReconnectBtn.Visibility = savedPending ? Visibility.Visible : Visibility.Collapsed;
+        ApplyReconnectBtn.IsEnabled = savedPending && !_connectionOpInFlight;
+
+        if (!string.IsNullOrEmpty(_latestVersionFound))
+        {
+            UpdateBannerBtn.Content = T($"Update v{_latestVersionFound}", $"Güncelle v{_latestVersionFound}");
+            UpdateBannerBtn.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            UpdateBannerBtn.Visibility = Visibility.Collapsed;
+        }
+
+        if (!_active && !_pending && !string.IsNullOrEmpty(_linkReadyEn))
+        {
+            LinkReadinessText.Text = T(_linkReadyEn, _linkReadyTr);
+            LinkReadinessText.Foreground = (SolidColorBrush)new BrushConverter().ConvertFromString(_linkReadyHighlight ? "#22C55E" : "#31BDE6")!;
+            LinkReadinessText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            LinkReadinessText.Visibility = Visibility.Collapsed;
+        }
 
         ServiceStatusText.Text = _serviceAvailable
             ? T("Background service is running — Connect/Disconnect works without UAC prompts.", "Arka plan hizmeti çalışıyor — Bağlan/Bağlantıyı kes yönetici istemi olmadan çalışır.")
@@ -1254,8 +1344,146 @@ public partial class MainWindow : Window
             : _pending
                 ? T("Connecting…", "Bağlanıyor…")
                 : T("Disconnected", "Bağlantı kesildi");
+        if (!_active)
+        {
+            _lastTraySummary = trayLabel;
+        }
+        else if (_proxyModeActive)
+        {
+            _lastTraySummary = T($"Proxy active ({_proxyModeHost}:8080)", $"Proxy etkin ({_proxyModeHost}:8080)");
+        }
+        else if (string.IsNullOrEmpty(_lastTraySummary))
+        {
+            _lastTraySummary = trayLabel;
+        }
+        if (_trayPopup != null)
+        {
+            _trayPopup.StatusText.Text = _lastTraySummary;
+        }
         string fullTray = $"AkisLink - {trayLabel}";
         _trayIcon.Text = fullTray.Length > 63 ? fullTray[..63] : fullTray;
+    }
+
+    private async Task RunSilentStartupUpdateCheckAsync()
+    {
+        var cts = new CancellationTokenSource();
+        _silentUpdateCts = cts;
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(8), cts.Token);
+            var result = await UpdateChecker.CheckLatestAsync(_versionString, ct: cts.Token);
+            if (!cts.IsCancellationRequested && result.Success && result.UpdateAvailable)
+            {
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (_closingInProgress) return;
+                    _latestReleaseUrl = result.ReleaseUrl;
+                    _latestInstallerUrl = result.InstallerDownloadUrl;
+                    _latestVersionFound = result.LatestVersion;
+                    UpdateStatusText.Text = T(
+                        $"New version available: v{result.LatestVersion} (current: {_versionString})",
+                        $"Yeni sürüm mevcut: v{result.LatestVersion} (mevcut: {_versionString})");
+                    if (!string.IsNullOrEmpty(_latestInstallerUrl))
+                    {
+                        InstallUpdateBtn.Visibility = Visibility.Visible;
+                    }
+                    OpenReleaseBtn.Visibility = Visibility.Visible;
+                    UpdateUiState();
+                });
+            }
+        }
+        catch { }
+        finally
+        {
+            if (ReferenceEquals(_silentUpdateCts, cts)) _silentUpdateCts = null;
+            cts.Dispose();
+        }
+    }
+
+    private void RefreshLinkReadinessAsync()
+    {
+        _linkProbeTick++;
+        if (_linkProbeBusy || (_linkProbeTick > 1 && _linkProbeTick % 3 != 0)) return;
+        _linkProbeBusy = true;
+        string mode = _settings.ConnectionMode;
+        string targetSsid = _settings.Ssid;
+        string adbPref = _settings.AdbPath;
+        _ = Task.Run(async () =>
+        {
+            string en = "";
+            string tr = "";
+            bool ready = false;
+            try
+            {
+                if (mode == "usb_rndis")
+                {
+                    var cand = UsbNetworkNative.FindActiveUsbRndisAdapter();
+                    if (cand != null)
+                    {
+                        en = $"✓ USB Direct cable ready ({cand.PhoneGatewayIpv4})";
+                        tr = $"✓ USB Doğrudan kablo hazır ({cand.PhoneGatewayIpv4})";
+                        ready = true;
+                    }
+                }
+                else if (mode == "usb")
+                {
+                    string? adb = AdbHelper.ResolveExecutable(adbPref, AppContext.BaseDirectory);
+                    if (!string.IsNullOrEmpty(adb))
+                    {
+                        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
+                        if (await AdbHelper.IsDeviceReadyAsync(adb, cts.Token).ConfigureAwait(false))
+                        {
+                            en = "✓ USB ADB phone detected and ready";
+                            tr = "✓ USB ADB telefon algılandı ve hazır";
+                            ready = true;
+                        }
+                    }
+                }
+                else
+                {
+                    var ifaces = WlanNative.GetWifiInterfaces();
+                    var exact = !string.IsNullOrWhiteSpace(targetSsid)
+                        ? ifaces.FirstOrDefault(w => w.IsConnected && string.Equals(w.Ssid, targetSsid, StringComparison.Ordinal))
+                        : null;
+                    if (exact != null)
+                    {
+                        en = $"✓ Connected to phone Wi-Fi ({exact.Ssid}) — ready to Connect";
+                        tr = $"✓ Telefon Wi-Fi ağına bağlı ({exact.Ssid}) — Bağlanmaya hazır";
+                        ready = true;
+                    }
+                    else
+                    {
+                        var otherAkis = ifaces.FirstOrDefault(w =>
+                            w.IsConnected && (w.Ssid.StartsWith("DIRECT-AL-", StringComparison.Ordinal) || w.Ssid.StartsWith("DIRECT-SW-", StringComparison.Ordinal)));
+                        if (otherAkis != null)
+                        {
+                            en = $"Phone hotspot detected ({otherAkis.Ssid}) — click Detect Wi-Fi to use it";
+                            tr = $"Telefon erişim noktası algılandı ({otherAkis.Ssid}) — kullanmak için Wi-Fi algıla'ya tıklayın";
+                        }
+                        else if (UsbNetworkNative.FindActiveUsbRndisAdapter() != null)
+                        {
+                            en = "USB Tethering cable detected — switch to USB Cable for max speed";
+                            tr = "USB İnternet Paylaşımı kablosu algılandı — en yüksek hız için USB Kablo'ya geçebilirsiniz";
+                        }
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    _linkProbeBusy = false;
+                    if (!_active && !_pending && !_closingInProgress)
+                    {
+                        _linkReadyEn = en;
+                        _linkReadyTr = tr;
+                        _linkReadyHighlight = ready;
+                        UpdateUiState();
+                    }
+                });
+            }
+        });
     }
 
     private void SaveCurrentSettings()
@@ -1280,6 +1508,8 @@ public partial class MainWindow : Window
         CancelHealthCheck();
         CancelProxyStart();
         CancelUpdateDownload();
+        try { _silentUpdateCts?.Cancel(); _silentUpdateCts?.Dispose(); } catch { }
+        _silentUpdateCts = null;
         FlushSessionHistoryIfActive();
         if (!_smokeTest)
         {
@@ -1771,6 +2001,9 @@ public partial class MainWindow : Window
     private void SyncTrayPopupText()
     {
         if (_trayPopup == null) return;
+        _trayPopup.StatusText.Text = string.IsNullOrEmpty(_lastTraySummary)
+            ? (_active ? T("Routing ready", "Yönlendirme hazır") : _pending ? T("Connecting…", "Bağlanıyor…") : T("Disconnected", "Bağlantı kesildi"))
+            : _lastTraySummary;
         _trayPopup.OpenButton.Content = T("Open AkisLink", "AkisLink'i aç");
         _trayPopup.QuitButton.Content = T("Quit and stop routing", "Çık ve yönlendirmeyi durdur");
         _trayPopup.ActionButton.Content = _active
@@ -1845,6 +2078,19 @@ public partial class MainWindow : Window
     private void EnglishButton_Click(object sender, RoutedEventArgs e) { _settings.Language = "en"; ValidationText.Text = ""; SaveCurrentSettings(); RefreshLanguageAndTheme(); }
     private void TurkishButton_Click(object sender, RoutedEventArgs e) { _settings.Language = "tr"; ValidationText.Text = ""; SaveCurrentSettings(); RefreshLanguageAndTheme(); }
     private void ModeToggleBtn_Click(object sender, RoutedEventArgs e) { _settings.SimpleMode = !_settings.SimpleMode; ValidationText.Text = ""; SaveCurrentSettings(); RefreshLanguageAndTheme(); }
+    private void UpdateBannerBtn_Click(object sender, RoutedEventArgs e)
+    {
+        ShowPage(1);
+        UpdateStatusText.BringIntoView();
+    }
+    private async void ApplyReconnectBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_connectionOpInFlight || !_active) return;
+        await StopConnectionAsync(userInitiated: false);
+        await Task.Delay(350);
+        ShowPage(0);
+        await StartConnectionAsync();
+    }
     private void SimpleModeBtn_Click(object sender, RoutedEventArgs e) { _settings.SimpleMode = true; ValidationText.Text = ""; SaveCurrentSettings(); RefreshLanguageAndTheme(); }
     private void AdvancedModeBtn_Click(object sender, RoutedEventArgs e) { _settings.SimpleMode = false; ValidationText.Text = ""; SaveCurrentSettings(); RefreshLanguageAndTheme(); }
     private void RunWizardBtn_Click(object sender, RoutedEventArgs e) => RunSetupWizard();
@@ -2712,6 +2958,8 @@ public partial class MainWindow : Window
         CancelHealthCheck();
         CancelProxyStart();
         CancelUpdateDownload();
+        try { _silentUpdateCts?.Cancel(); _silentUpdateCts?.Dispose(); } catch { }
+        _silentUpdateCts = null;
         FlushSessionHistoryIfActive();
         if (_proxyModeActive && !_smokeTest)
         {

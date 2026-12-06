@@ -184,7 +184,7 @@ public sealed class RoutingController : IDisposable
                         UpdateStatus("FAILED", "USB_NO_DEVICE");
                         return;
                     }
-                    await Task.Delay(2000, ct).ConfigureAwait(false);
+                    await Task.Delay(600, ct).ConfigureAwait(false);
                 }
                 var (fwdExit, _) = await AdbHelper.RunAsync(adbPath, $"forward tcp:{settings.Port} tcp:{settings.Port}", ct).ConfigureAwait(false);
                 if (fwdExit != 0)
@@ -194,7 +194,7 @@ public sealed class RoutingController : IDisposable
                 }
                 adbForwarded = true;
 
-                string? probeError = await ProbeSocks5Async("127.0.0.1", settings.Port, ct).ConfigureAwait(false);
+                string? probeError = await ProbeSocks5WithGraceAsync("127.0.0.1", settings.Port, 2500, ct).ConfigureAwait(false);
                 if (probeError != null)
                 {
                     UpdateStatus("FAILED", probeError);
@@ -214,7 +214,7 @@ public sealed class RoutingController : IDisposable
                     {
                         foreach (var cand in candidates)
                         {
-                            string? err = await ProbeSocks5Async(cand.PhoneGatewayIpv4, settings.Port, ct).ConfigureAwait(false);
+                            string? err = await ProbeSocks5Async(cand.PhoneGatewayIpv4, settings.Port, ct, timeoutMs: 1500).ConfigureAwait(false);
                             if (err == null)
                             {
                                 matchedRndis = cand;
@@ -235,7 +235,7 @@ public sealed class RoutingController : IDisposable
                         UpdateStatus("FAILED", "USB_RNDIS_MISSING");
                         return;
                     }
-                    await Task.Delay(2000, ct).ConfigureAwait(false);
+                    await Task.Delay(600, ct).ConfigureAwait(false);
                 }
                 resolvedAdapter = matchedRndis.AdapterName;
                 serverOverride = matchedRndis.PhoneGatewayIpv4;
@@ -257,15 +257,15 @@ public sealed class RoutingController : IDisposable
                         UpdateStatus("FAILED", "WIFI_TIMEOUT");
                         return;
                     }
-                    await Task.Delay(2000, ct).ConfigureAwait(false);
+                    await Task.Delay(600, ct).ConfigureAwait(false);
                 }
                 resolvedAdapter = string.IsNullOrWhiteSpace(matched.AdapterName)
                     ? (settings.InterfaceAlias == "Auto" ? "Wi-Fi" : settings.InterfaceAlias)
                     : matched.AdapterName;
                 adapterGuid = matched.InterfaceGuid;
-                await Task.Delay(2500, ct).ConfigureAwait(false);
 
-                string? probeError = await ProbeSocks5Async(settings.PhoneAddress.Trim(), settings.Port, ct).ConfigureAwait(false);
+                // Fast-path probe immediately (saves ~2.5s when already joined); retries smoothly if DHCP/ARP just came up.
+                string? probeError = await ProbeSocks5WithGraceAsync(settings.PhoneAddress.Trim(), settings.Port, 4000, ct).ConfigureAwait(false);
                 if (probeError != null)
                 {
                     UpdateStatus("FAILED", probeError);
@@ -485,11 +485,25 @@ public sealed class RoutingController : IDisposable
         return match.Ssid == expectedSsid ? "CONNECTED" : "DIFFERENT_SSID";
     }
 
-    private static async Task<string?> ProbeSocks5Async(string host, int port, CancellationToken ct)
+    private static async Task<string?> ProbeSocks5WithGraceAsync(string host, int port, int graceMs, CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        string? lastErr = null;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            lastErr = await ProbeSocks5Async(host, port, ct, timeoutMs: 1500).ConfigureAwait(false);
+            if (lastErr == null) return null;
+            if (sw.ElapsedMilliseconds >= graceMs) return lastErr;
+            await Task.Delay(350, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<string?> ProbeSocks5Async(string host, int port, CancellationToken ct, int timeoutMs = 2500)
     {
         using var tcp = new TcpClient();
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(3000);
+        timeoutCts.CancelAfter(timeoutMs);
         try
         {
             await tcp.ConnectAsync(host, port, timeoutCts.Token).ConfigureAwait(false);

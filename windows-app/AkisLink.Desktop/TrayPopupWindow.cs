@@ -7,13 +7,14 @@ namespace AkisLink.Desktop;
 
 public sealed class TrayPopupWindow : Window
 {
+    public TextBlock StatusText { get; }
     public System.Windows.Controls.Button OpenButton { get; }
     public System.Windows.Controls.Button ActionButton { get; }
     public System.Windows.Controls.Button QuitButton { get; }
 
     public TrayPopupWindow(ResourceDictionary sharedResources, Action onOpen, Action onAction, Action onQuit)
     {
-        Width = 300;
+        Width = 310;
         SizeToContent = SizeToContent.Height;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -43,8 +44,18 @@ public sealed class TrayPopupWindow : Window
             Text = "AkisLink",
             FontSize = 21,
             FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 0, 0, 10)
+            Margin = new Thickness(0, 0, 0, 2)
         });
+
+        StatusText = new TextBlock
+        {
+            Text = "",
+            FontSize = 12.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        StatusText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        panel.Children.Add(StatusText);
 
         OpenButton = new System.Windows.Controls.Button { HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch, Margin = new Thickness(0, 4, 0, 4) };
         OpenButton.Click += (_, _) => onOpen();

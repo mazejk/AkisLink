@@ -193,6 +193,7 @@
                         </StackPanel>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="UpdateBannerBtn" Padding="11,7" BorderBrush="#31BDE6" Foreground="#31BDE6" Visibility="Collapsed" Click="UpdateBannerBtn_Click"/>
                         <Button x:Name="ModeToggleBtn" Padding="12,7" Click="ModeToggleBtn_Click"/>
                         <Button x:Name="EnglishButton" Content="English" Padding="12,7" Click="EnglishButton_Click"/>
                         <Button x:Name="TurkishButton" Content="Türkçe" Padding="12,7" Click="TurkishButton_Click"/>
@@ -249,6 +250,13 @@
                                                 <TextBlock x:Name="SparklinePeakText" HorizontalAlignment="Right" VerticalAlignment="Top" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0"/>
                                             </Grid>
                                         </Border>
+                                        <Border x:Name="DataLimitBarBorder" Background="{DynamicResource Field}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="10,7" Margin="0,0,0,10" Visibility="Collapsed">
+                                            <StackPanel>
+                                                <TextBlock x:Name="DataLimitBarText" FontSize="11.5" Foreground="{DynamicResource Muted}" Margin="0,0,0,5"/>
+                                                <ProgressBar x:Name="DataLimitProgressBar" Height="6" Minimum="0" Maximum="100" Value="0" Background="{DynamicResource Surface}" Foreground="#31BDE6" BorderThickness="0"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <TextBlock x:Name="LinkReadinessText" FontSize="12.5" Foreground="#22C55E" Margin="0,0,0,6" Visibility="Collapsed"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,6">
                                             <Button x:Name="WifiModeBtn" MinWidth="135" Click="WifiModeBtn_Click"/>
                                             <Button x:Name="UsbRndisModeBtn" MinWidth="165" Click="UsbRndisModeBtn_Click"/>
@@ -282,6 +290,7 @@
                             <StackPanel x:Name="PageSettings" Visibility="Collapsed">
                                 <TextBlock x:Name="SettingsHeadline" FontSize="27"/>
                                 <TextBlock x:Name="SettingsNoticeText" Foreground="{DynamicResource Muted}"/>
+                                <Button x:Name="ApplyReconnectBtn" HorizontalAlignment="Left" Background="#1277C7" Foreground="White" Margin="0,0,0,12" Visibility="Collapsed" Click="ApplyReconnectBtn_Click"/>
 
                                 <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="14" Padding="18" Margin="0,4,0,14">
                                     <StackPanel>
