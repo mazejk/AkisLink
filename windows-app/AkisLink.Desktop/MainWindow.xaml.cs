@@ -45,6 +45,8 @@ public partial class MainWindow : Window
     private string _healthAt = "";
     private string _healthReason = "";
     private long _healthLatencyMs = -1;
+    private long _healthJitterMs = -1;
+    private string _healthUdpSummary = "";
     private bool _healthChecking;
     private string _lastSessionGen = "";
     private string _lastDiagText = "";
@@ -195,6 +197,7 @@ public partial class MainWindow : Window
             CustomDohBox.Text = _settings.CustomDohUrl;
             MtuBox.Text = _settings.Mtu.ToString();
             DataSaverCheck.IsChecked = _settings.DataSaver;
+            BlockAdsCheck.IsChecked = _settings.BlockAds;
             BypassLanCheck.IsChecked = _settings.BypassLan;
             BlockQuicCheck.IsChecked = _settings.BlockQuic;
             BypassAppsBox.Text = _settings.BypassApps;
@@ -229,6 +232,26 @@ public partial class MainWindow : Window
         {
             _suppressImmediateSave = false;
         }
+    }
+
+    private void RefreshTunAndSplitChoices()
+    {
+        int stackIdx = _settings.TunStack switch { "gvisor" => 1, "system" => 2, _ => 0 };
+        TunStackCombo.Items.Clear();
+        TunStackCombo.Items.Add(T("Mixed • balanced TCP/UDP speed (default)", "Karışık (Mixed) • dengeli TCP/UDP hızı (varsayılan)"));
+        TunStackCombo.Items.Add(T("gVisor • maximum Windows 11 stability", "gVisor • en yüksek Windows 11 kararlılığı"));
+        TunStackCombo.Items.Add(T("System • native kernel TCP stack", "Sistem • yerel çekirdek TCP yığını"));
+        TunStackCombo.SelectedIndex = stackIdx;
+
+        int splitIdx = _settings.SplitTunnelMode == "include" ? 1 : 0;
+        SplitTunnelModeCombo.Items.Clear();
+        SplitTunnelModeCombo.Items.Add(T(
+            "All PC apps via phone • Exclude listed apps (default)",
+            "Tüm PC uygulamaları telefon üzerinden • Listedekileri hariç tut (varsayılan)"));
+        SplitTunnelModeCombo.Items.Add(T(
+            "SplitWire Mode • ONLY listed apps via phone (rest stay on Wi-Fi/Ethernet)",
+            "SplitWire Modu • YALNIZCA listedeki uygulamalar telefondan (diğerleri normal ağda kalır)"));
+        SplitTunnelModeCombo.SelectedIndex = splitIdx;
     }
 
     private void RefreshHistoryUi()
@@ -381,8 +404,9 @@ public partial class MainWindow : Window
             "USB Cable mode shares full browsing, voice, and gaming over a phone cable while charging (requires USB debugging and adb).",
             "USB Kablo modu şarj ederken tek kablo üzerinden tam gezinme, ses ve oyun paylaşır (USB hata ayıklama ve adb gerekir).");
         OpenWifiBtn.Content = T("Open Wi-Fi", "Wi-Fi aç");
+        JoinWifiBtn.Content = T("Join Wi-Fi…", "Wi-Fi'a katıl…");
         DetectWifiBtn.Content = T("Detect Wi-Fi", "Wi-Fi algıla");
-        CheckInternetBtn.Content = T("Check internet", "İnterneti kontrol et");
+        CheckInternetBtn.Content = T("Network Doctor", "Ağ Doktoru");
         PresetTitle.Text = T("Choose a preset on your phone", "Telefonda bir ön ayar seçin");
         PresetBody.Text = T(
             "Default • mobile forwarding, DPI bypass off.\nDefault + DPI Bypass • adds the tested OOB method for restricted platforms.\nSmart Auto-Bypass • connects directly first and enables OOB only when blocked.\nCustom • tune methods or run the carrier strategy tester on your phone.",
@@ -416,10 +440,16 @@ public partial class MainWindow : Window
         DnsLabel.Text = T("DNS server • encrypted DoH runs through the phone", "DNS sunucusu • şifreli DoH telefon üzerinden çalışır");
         CustomDohLabel.Text = T("Custom DoH URL • https://...", "Özel DoH adresi • https://...");
         MtuLabel.Text = T("TUN MTU • 1280 to 1500 (1400 recommended for cellular UDP)", "TUN MTU • 1280 ile 1500 arası (mobil UDP için 1400 önerilir)");
+        TunStackLabel.Text = T("TUN stack • switch to gVisor if Windows 11 hangs on Mixed", "TUN yığını • Windows 11 Mixed modda takılırsa gVisor seçin");
         DataSaverCheck.Content = T("Data saver • pause Windows Update & OneDrive while tethered", "Veri tasarrufu • bağlıyken Windows Update ve OneDrive'ı duraklat");
+        BlockAdsCheck.Content = T("Block ads & Windows telemetry • uses AdGuard DNS + ad filter (saves 15–25% data)", "Reklamları ve Windows telemetrisini engelle • AdGuard DNS + filtre (%15-25 veri tasarrufu)");
         BypassLanCheck.Content = T("Bypass local LAN (192.168.x.x / 10.x.x.x)", "Yerel ağı (LAN) atla (192.168.x.x / 10.x.x.x)");
         BlockQuicCheck.Content = T("Block QUIC (UDP 443) • forces browsers to TCP for DPI bypass", "QUIC (UDP 443) engelle • tarayıcıları DPI aşma için TCP'ye yönlendirir");
-        BypassAppsLabel.Text = T("Bypassed apps (split tunnel) • comma-separated .exe names, e.g. steam.exe", "Tünel dışı uygulamalar (bölünmüş tünel) • virgülle ayrılmış .exe adları, örn. steam.exe");
+        SplitTunnelModeLabel.Text = T("Split-tunnel behavior (SplitWire Dual-Network support)", "Bölünmüş tünel davranışı (SplitWire Çift-Ağ desteği)");
+        BypassAppsLabel.Text = T("Split-tunnel app list • comma-separated .exe names (or use Pick apps)", "Bölünmüş tünel uygulama listesi • virgülle ayrılmış .exe adları (veya Uygulama seç)");
+        PickAppsBtn.Content = T("Pick running apps…", "Çalışan uygulamaları seç…");
+        PresetDiscordBtn.Content = "+ Discord";
+        PresetBrowsersBtn.Content = T("+ Browsers", "+ Tarayıcılar");
         AdbPathLabel.Text = T("ADB executable path (USB mode) • leave blank to auto-detect", "ADB yürütülebilir yolu (USB modu) • otomatik algılama için boş bırakın");
         Ipv6Check.Content = T("IPv6 destinations • experimental", "IPv6 hedefleri • deneysel");
         Ipv6Note.Text = T("Requires working cellular IPv6. IPv4 is the tested default.", "Çalışan mobil IPv6 gerekir. Test edilmiş varsayılan IPv4'tür.");
@@ -463,6 +493,7 @@ public partial class MainWindow : Window
         RefreshDnsChoices();
         RefreshDataLimitChoices();
         RefreshRoutingModeChoices();
+        RefreshTunAndSplitChoices();
         RefreshHistoryUi();
         ApplyTheme();
         UpdateUiState();
@@ -577,6 +608,8 @@ public partial class MainWindow : Window
             _healthAt = "";
             _healthReason = "";
             _healthLatencyMs = -1;
+            _healthJitterMs = -1;
+            _healthUdpSummary = "";
             _prevDl = 0;
             _prevUl = 0;
             _prevPollUtc = null;
@@ -808,6 +841,7 @@ public partial class MainWindow : Window
         WifiFieldsPanel.Visibility = isUsb ? Visibility.Collapsed : Visibility.Visible;
         UsbNoticeText.Visibility = isUsb ? Visibility.Visible : Visibility.Collapsed;
         OpenWifiBtn.Visibility = isUsb ? Visibility.Collapsed : Visibility.Visible;
+        JoinWifiBtn.Visibility = isUsb ? Visibility.Collapsed : Visibility.Visible;
         DetectWifiBtn.Visibility = isUsb ? Visibility.Collapsed : Visibility.Visible;
 
         var lineBrush = (System.Windows.Media.Brush)Resources["Line"];
@@ -823,8 +857,8 @@ public partial class MainWindow : Window
                 : T("Routing ready • internet check needed", "Yönlendirme hazır • internet kontrolü gerekli");
             StatusText.Foreground = _healthCode == "PASS" ? System.Windows.Media.Brushes.ForestGreen : System.Windows.Media.Brushes.SteelBlue;
             HintText.Text = T(
-                "The forwarding engine is running. Use Check internet to verify; test individual apps separately.",
-                "İletim motoru çalışıyor. Doğrulamak için İnterneti kontrol et'i kullanın; uygulamaları ayrıca test edin.");
+                "The forwarding engine is running. Use Network Doctor to verify latency & UDP; test individual apps separately.",
+                "İletim motoru çalışıyor. Gecikme ve UDP'yi doğrulamak için Ağ Doktoru'nu kullanın; uygulamaları ayrıca test edin.");
         }
         else if (_pending)
         {
@@ -854,14 +888,16 @@ public partial class MainWindow : Window
         if (_trayPopup != null) _trayPopup.ActionButton.Content = actionLabel;
 
         SsidBox.IsEnabled = !(_active || _pending);
+        JoinWifiBtn.IsEnabled = !(_active || _pending);
         DetectWifiBtn.IsEnabled = !(_active || _pending);
         CheckInternetBtn.IsEnabled = _active && !_healthChecking;
 
         bool allowEdit = !_pending;
         foreach (var ctrl in new UIElement[]
                  {
-                     PhoneIpBox, PortBox, AdapterCombo, DnsCombo, CustomDohBox, MtuBox,
-                     DataSaverCheck, BypassLanCheck, BlockQuicCheck, BypassAppsBox, AdbPathBox,
+                     PhoneIpBox, PortBox, AdapterCombo, DnsCombo, CustomDohBox, MtuBox, TunStackCombo,
+                     DataSaverCheck, BlockAdsCheck, BypassLanCheck, BlockQuicCheck, SplitTunnelModeCombo,
+                     BypassAppsBox, PickAppsBtn, PresetDiscordBtn, PresetBrowsersBtn, AdbPathBox,
                      Ipv6Check, PasteSetupBtn, SaveSettingsBtn, DiscardSettingsBtn
                  })
         {
@@ -883,18 +919,20 @@ public partial class MainWindow : Window
         HealthText.Text = _healthCode switch
         {
             "PASS" => _healthLatencyMs >= 0
-                ? T($"HTTPS check passed ({_healthLatencyMs} ms) at {_healthAt}. This verifies one endpoint, not every app.", $"HTTPS kontrolü {_healthAt} saatinde başarılı oldu ({_healthLatencyMs} ms). Bu, her uygulamayı değil, tek uç noktayı doğrular.")
+                ? T(
+                    $"Network Doctor ({_healthAt}): HTTPS avg {_healthLatencyMs} ms (jitter {_healthJitterMs} ms) • {_healthUdpSummary}",
+                    $"Ağ Doktoru ({_healthAt}): HTTPS ort. {_healthLatencyMs} ms (jitter {_healthJitterMs} ms) • {_healthUdpSummary}")
                 : T($"HTTPS check passed at {_healthAt}. This verifies one endpoint, not every app.", $"HTTPS kontrolü {_healthAt} saatinde başarılı oldu. Bu, her uygulamayı değil, tek uç noktayı doğrular."),
-            "FAIL" => T("Internet check failed. Confirm mobile data; try Smart Auto-Bypass or OOB on the phone, then retry.", "İnternet kontrolü başarısız. Mobil veriyi doğrulayın; telefonda Akıllı Otomatik Engel Aşma veya OOB deneyip tekrar deneyin."),
-            "CHECKING" => T("Checking HTTPS over the current route…", "Mevcut yönlendirmeden HTTPS kontrol ediliyor…"),
-            _ => T("Internet has not been checked for this routing session.", "Bu yönlendirme oturumunda internet kontrol edilmedi.")
+            "FAIL" => T("Network Doctor failed. Confirm mobile data; try Smart Auto-Bypass or OOB on the phone, then retry.", "Ağ Doktoru başarısız. Mobil veriyi doğrulayın; telefonda Akıllı Otomatik Engel Aşma veya OOB deneyip tekrar deneyin."),
+            "CHECKING" => T("Running Network Doctor (3x HTTPS latency + jitter + STUN UDP check)…", "Ağ Doktoru çalışıyor (3x HTTPS gecikme + jitter + STUN UDP testi)…"),
+            _ => T("Run Network Doctor while connected to verify HTTPS latency, jitter, and UDP voice/gaming reachability.", "HTTPS gecikmesi, jitter ve UDP ses/oyun erişimini doğrulamak için bağlıyken Ağ Doktoru'nu çalıştırın.")
         };
 
         string diag = $"AkisLink {_versionString} (Native C# WPF)\r\n" +
-                      T("Mode: ", "Mod: ") + $"{_settings.ConnectionMode} ({_settings.RoutingMode})\r\n" +
+                      T("Mode: ", "Mod: ") + $"{_settings.ConnectionMode} ({_settings.RoutingMode}, stack={_settings.TunStack}, split={_settings.SplitTunnelMode})\r\n" +
                       T("Background service: ", "Arka plan hizmeti: ") + (_serviceAvailable ? "Running" : "Portable UAC") + "\r\n" +
                       T("Engine running: ", "Motor çalışıyor: ") + _active + "\r\n" +
-                      T("DNS preset: ", "DNS ön ayarı: ") + $"{_settings.DnsPreset} (MTU={_settings.Mtu}, DataSaver={_settings.DataSaver}, LAN bypass={_settings.BypassLan}, Block QUIC={_settings.BlockQuic})\r\n" +
+                      T("DNS preset: ", "DNS ön ayarı: ") + $"{_settings.DnsPreset} (MTU={_settings.Mtu}, DataSaver={_settings.DataSaver}, BlockAds={_settings.BlockAds}, LAN bypass={_settings.BypassLan}, Block QUIC={_settings.BlockQuic})\r\n" +
                       T("Bypassed apps: ", "Tünel dışı uygulamalar: ") + (string.IsNullOrEmpty(_settings.BypassApps) ? "none" : _settings.BypassApps) + "\r\n" +
                       T("Internet check: ", "İnternet kontrolü: ") + _healthCode + "\r\n" +
                       T("Last error code: ", "Son hata kodu: ") + _lastError + "\r\n" +
@@ -1343,6 +1381,96 @@ public partial class MainWindow : Window
     private void DnsCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateCustomDohVisibility();
     private void OpenWifiBtn_Click(object sender, RoutedEventArgs e) => Process.Start(new ProcessStartInfo("explorer.exe", "ms-availablenetworks:") { UseShellExecute = true });
 
+    private void JoinWifiBtn_Click(object sender, RoutedEventArgs e)
+    {
+        string ssid = SsidBox.Text.Trim();
+        if (!SettingsStore.IsValidSsid(ssid))
+        {
+            ValidationText.Text = Strings.RecoveryMessage(_settings.Language, "SSID_INVALID");
+            SsidBox.Focus();
+            return;
+        }
+        var dlg = new Window
+        {
+            Owner = this,
+            Title = T("Join Phone Wi-Fi", "Telefon Wi-Fi Ağına Katıl"),
+            Width = 420,
+            Height = 230,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            Background = (System.Windows.Media.Brush)Resources["Canvas"],
+            Foreground = (System.Windows.Media.Brush)Resources["Ink"],
+            FontFamily = FontFamily,
+            FontSize = 13.5
+        };
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        panel.Children.Add(new TextBlock
+        {
+            Text = T($"Enter the Wi-Fi password shown on your phone for {ssid}:", $"{ssid} için telefonunuzda gösterilen Wi-Fi parolasını girin:"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 10)
+        });
+        var pwdBox = new PasswordBox
+        {
+            Background = (System.Windows.Media.Brush)Resources["Field"],
+            Foreground = (System.Windows.Media.Brush)Resources["Ink"],
+            BorderBrush = (System.Windows.Media.Brush)Resources["Line"],
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 0, 0, 14)
+        };
+        panel.Children.Add(pwdBox);
+        var btnRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
+        var cancel = new System.Windows.Controls.Button { Content = T("Cancel", "İptal"), Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 8, 0) };
+        cancel.Click += (_, _) => dlg.DialogResult = false;
+        var join = new System.Windows.Controls.Button
+        {
+            Content = T("Join network", "Ağa katıl"),
+            Padding = new Thickness(14, 7, 14, 7),
+            Background = (SolidColorBrush)new BrushConverter().ConvertFromString("#1277C7")!,
+            Foreground = System.Windows.Media.Brushes.White
+        };
+        join.Click += (_, _) => dlg.DialogResult = true;
+        btnRow.Children.Add(cancel);
+        btnRow.Children.Add(join);
+        panel.Children.Add(btnRow);
+        dlg.Content = panel;
+        if (dlg.ShowDialog() != true) return;
+        string pass = pwdBox.Password;
+        if (pass.Length < 8 || pass.Length > 63)
+        {
+            ValidationText.Text = T("WPA2 password must be 8 to 63 characters.", "WPA2 parolası 8 ile 63 karakter arasında olmalıdır.");
+            return;
+        }
+        var (ok, detail) = WlanNative.ConnectToWifi(ssid, pass, _settings.InterfaceAlias);
+        ValidationText.Text = ok
+            ? T($"Connecting Windows Wi-Fi to {ssid}… Click Connect once joined.", $"Windows Wi-Fi {ssid} ağına bağlanıyor… Katılınca Bağlan'a tıklayın.")
+            : T($"Could not join {ssid} ({detail}). Try Open Wi-Fi instead.", $"{ssid} ağına katılınamadı ({detail}). Bunun yerine Wi-Fi aç'ı deneyin.");
+    }
+
+    private void PickAppsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new AppPickerWindow(Resources, _settings.Language, BypassAppsBox.Text) { Owner = this };
+        if (picker.ShowDialog() == true)
+        {
+            BypassAppsBox.Text = picker.SelectedAppsCsv;
+            ValidationText.Text = T("Updated app list as a draft. Click Save to apply.", "Uygulama listesi taslak olarak güncellendi. Uygulamak için Kaydet'e tıklayın.");
+        }
+    }
+
+    private void AppendAppPreset(string presetCsv)
+    {
+        try
+        {
+            string combined = string.IsNullOrWhiteSpace(BypassAppsBox.Text) ? presetCsv : $"{BypassAppsBox.Text}, {presetCsv}";
+            BypassAppsBox.Text = string.Join(", ", SettingsStore.ParseAndValidateBypassApps(combined));
+            ValidationText.Text = T("Added preset apps as a draft. Click Save to apply.", "Ön ayar uygulamaları taslak olarak eklendi. Uygulamak için Kaydet'e tıklayın.");
+        }
+        catch { }
+    }
+
+    private void PresetDiscordBtn_Click(object sender, RoutedEventArgs e) => AppendAppPreset(SingBoxConfigBuilder.DiscordPresetApps);
+    private void PresetBrowsersBtn_Click(object sender, RoutedEventArgs e) => AppendAppPreset(SingBoxConfigBuilder.BrowserPresetApps);
+
     private void DetectWifiBtn_Click(object sender, RoutedEventArgs e)
     {
         var found = WlanNative.GetWifiInterfaces().FirstOrDefault(w =>
@@ -1373,34 +1501,18 @@ public partial class MainWindow : Window
         UpdateUiState();
         try
         {
-            var sw = Stopwatch.StartNew();
-            HttpResponseMessage resp;
-            if (_proxyModeActive)
+            string? proxyTarget = _proxyModeActive ? $"{_proxyModeHost}:8080" : null;
+            var report = await NetworkDoctor.RunFullCheckAsync(proxyTarget);
+            if (gen == _lastSessionGen && _active)
             {
-                using var proxyHandler = new SocketsHttpHandler
-                {
-                    UseProxy = true,
-                    Proxy = new WebProxy($"http://{_proxyModeHost}:8080"),
-                    ConnectTimeout = TimeSpan.FromSeconds(5)
-                };
-                using var proxyHttp = new HttpClient(proxyHandler) { Timeout = TimeSpan.FromSeconds(10) };
-                resp = await proxyHttp.GetAsync("https://www.gstatic.com/generate_204");
-            }
-            else
-            {
-                resp = await _healthHttp.GetAsync("https://www.gstatic.com/generate_204");
-            }
-            using (resp)
-            {
-                sw.Stop();
-                if (gen == _lastSessionGen && _active)
-                {
-                    bool pass = (int)resp.StatusCode == 204;
-                    _healthCode = pass ? "PASS" : "FAIL";
-                    _healthLatencyMs = pass ? sw.ElapsedMilliseconds : -1;
-                    _healthAt = DateTime.Now.ToString("HH:mm:ss");
-                    _healthReason = $"HTTPS204: HTTP={(int)resp.StatusCode} ({sw.ElapsedMilliseconds} ms)";
-                }
+                _healthCode = report.HttpsOk ? "PASS" : "FAIL";
+                _healthLatencyMs = report.AvgLatencyMs;
+                _healthJitterMs = report.JitterMs;
+                _healthUdpSummary = report.UdpOk
+                    ? T($"UDP Voice/Game OK ({report.UdpLatencyMs} ms)", $"UDP Ses/Oyun OK ({report.UdpLatencyMs} ms)")
+                    : report.UdpDetail;
+                _healthAt = DateTime.Now.ToString("HH:mm:ss");
+                _healthReason = $"Doctor: HTTPS={report.HttpsDetail} avg={report.AvgLatencyMs}ms jitter={report.JitterMs}ms | UDP={report.UdpDetail}";
             }
         }
         catch (Exception ex)
@@ -1409,7 +1521,7 @@ public partial class MainWindow : Window
             {
                 _healthCode = "FAIL";
                 _healthAt = DateTime.Now.ToString("HH:mm:ss");
-                _healthReason = $"HTTPS204: {ex.GetType().Name}";
+                _healthReason = $"Doctor: {ex.GetType().Name}";
             }
         }
         finally
@@ -1471,9 +1583,12 @@ public partial class MainWindow : Window
         _settings.DnsPreset = dns;
         _settings.CustomDohUrl = customDoh;
         _settings.Mtu = mtu;
+        _settings.TunStack = TunStackCombo.SelectedIndex switch { 1 => "gvisor", 2 => "system", _ => "mixed" };
         _settings.DataSaver = DataSaverCheck.IsChecked == true;
+        _settings.BlockAds = BlockAdsCheck.IsChecked == true;
         _settings.BypassLan = BypassLanCheck.IsChecked == true;
         _settings.BlockQuic = BlockQuicCheck.IsChecked == true;
+        _settings.SplitTunnelMode = SplitTunnelModeCombo.SelectedIndex == 1 ? "include" : "exclude";
         _settings.BypassApps = normalizedApps;
         _settings.AdbPath = AdbPathBox.Text.Trim();
         _settings.EnableIPv6 = Ipv6Check.IsChecked == true;
@@ -1488,6 +1603,7 @@ public partial class MainWindow : Window
     {
         PopulateControlsFromSettings();
         RefreshDnsChoices();
+        RefreshTunAndSplitChoices();
         ValidationText.Text = "";
     }
 
@@ -1684,7 +1800,13 @@ public partial class MainWindow : Window
             // 4. Settings & Diagnostics screenshots (Dark & Light)
             ShowPage(1); PageHost.ScrollToHome(); await PumpAsync();
             Snapshot(this, "native-dark-en-settings.png");
-            _settings.Theme = "light"; ApplyTheme(); await PumpAsync();
+            AdvancedToggle.IsChecked = true;
+            PresetDiscordBtn_Click(this, new RoutedEventArgs());
+            Assert(BypassAppsBox.Text.Contains("Discord.exe"), "Discord preset failed");
+            PageHost.ScrollToEnd(); await PumpAsync();
+            Snapshot(this, "native-dark-en-settings-adv.png");
+            BypassAppsBox.Text = "";
+            _settings.Theme = "light"; ApplyTheme(); PageHost.ScrollToHome(); await PumpAsync();
             Snapshot(this, "native-light-en-settings.png");
             _settings.Theme = "dark"; ApplyTheme(); PageHost.ScrollToHome();
 

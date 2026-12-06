@@ -46,6 +46,15 @@ public sealed class AppSettings
     [JsonPropertyName("dataSaver")]
     public bool DataSaver { get; set; } = true;
 
+    [JsonPropertyName("blockAds")]
+    public bool BlockAds { get; set; } = false;
+
+    [JsonPropertyName("tunStack")]
+    public string TunStack { get; set; } = "mixed";
+
+    [JsonPropertyName("splitTunnelMode")]
+    public string SplitTunnelMode { get; set; } = "exclude";
+
     [JsonPropertyName("bypassApps")]
     public string BypassApps { get; set; } = "";
 
@@ -71,13 +80,15 @@ public sealed class AppSettings
     public bool AutoDisconnectOnLimit { get; set; } = false;
 
     public string ConnectionFingerprint() => string.Join("|",
-        ConnectionMode, RoutingMode, AdbPath, Ssid, PhoneAddress, Port, InterfaceAlias,
-        EnableIPv6, DnsPreset, CustomDohUrl, Mtu, BypassLan, BlockQuic, DataSaver, BypassApps);
+        ConnectionMode, RoutingMode, TunStack, SplitTunnelMode, AdbPath, Ssid, PhoneAddress, Port, InterfaceAlias,
+        EnableIPv6, DnsPreset, CustomDohUrl, Mtu, BypassLan, BlockQuic, DataSaver, BlockAds, BypassApps);
 
     public AppSettings Clone() => new()
     {
         ConnectionMode = ConnectionMode,
         RoutingMode = RoutingMode,
+        TunStack = TunStack,
+        SplitTunnelMode = SplitTunnelMode,
         AdbPath = AdbPath,
         Ssid = Ssid,
         PhoneAddress = PhoneAddress,
@@ -90,6 +101,7 @@ public sealed class AppSettings
         BypassLan = BypassLan,
         BlockQuic = BlockQuic,
         DataSaver = DataSaver,
+        BlockAds = BlockAds,
         BypassApps = BypassApps,
         Language = Language,
         MinimizeToTray = MinimizeToTray,

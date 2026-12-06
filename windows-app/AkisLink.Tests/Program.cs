@@ -20,6 +20,9 @@ internal static class Program
         Run("SettingsStore validation and normalization", TestSettingsStore);
         Run("SingBoxConfigBuilder Wi-Fi + DataSaver + BypassApps + Custom Hostname DoH", TestSingBoxWifiConfig);
         Run("SingBoxConfigBuilder USB udp_over_tcp v2 + Custom IP DoH + IPv6 + QUIC", TestSingBoxUsbConfig);
+        Run("SingBoxConfigBuilder SplitWire include-only mode + BlockAds + gVisor + NAT tuning", TestSingBoxSplitWireAndPerf);
+        Run("WlanNative WPA2 profile XML builder & escaping", TestWlanProfileXml);
+        await RunAsync("NetworkDoctor RFC 5389 STUN UDP codec & live loopback probe", TestStunDoctorAsync);
         Run("Localization covers all error codes in EN and TR", TestLocalization);
         Run("UpdateChecker semantic version comparison & release JSON parsing", TestUpdateChecker);
         Run("SessionHistoryStore record, cap, 7-day rollup, and clear", TestSessionHistoryStore);
@@ -173,6 +176,86 @@ internal static class Program
         var rules = root.GetProperty("route").GetProperty("rules");
         Assert(rules.GetArrayLength() == 3, "Expected sniff + dns + quic reject rules");
         Assert(rules[2].GetProperty("protocol").GetString() == "quic", "Expected QUIC reject rule");
+    }
+
+    private static void TestSingBoxSplitWireAndPerf()
+    {
+        var settings = new AppSettings
+        {
+            ConnectionMode = "wifi",
+            PhoneAddress = "192.168.49.1",
+            Port = 1080,
+            DnsPreset = "cloudflare",
+            TunStack = "gvisor",
+            BlockAds = true,
+            DataSaver = true,
+            SplitTunnelMode = "include",
+            BypassApps = SingBoxConfigBuilder.DiscordPresetApps
+        };
+
+        var built = SingBoxConfigBuilder.Build(settings, "Wi-Fi", fixedApiPort: 17777, fixedApiSecret: "sec123");
+        using var doc = JsonDocument.Parse(built.Json);
+        var root = doc.RootElement;
+
+        // Perf & NAT tuning assertions
+        var dns = root.GetProperty("dns");
+        Assert(dns.GetProperty("independent_cache").GetBoolean(), "DNS independent_cache must be enabled");
+        Assert(dns.GetProperty("servers")[0].GetProperty("server").GetString() == "94.140.14.14", "BlockAds should auto-select AdGuard DNS");
+
+        var tun = root.GetProperty("inbounds")[0];
+        Assert(tun.GetProperty("stack").GetString() == "gvisor", "TunStack gvisor mismatch");
+        Assert(tun.GetProperty("endpoint_independent_nat").GetBoolean(), "endpoint_independent_nat must be true for gaming/voice");
+        Assert(tun.GetProperty("udp_timeout").GetString() == "3m", "udp_timeout mismatch");
+
+        // SplitWire include-only assertions: default route = direct, ONLY Discord apps -> phone!
+        var route = root.GetProperty("route");
+        Assert(route.GetProperty("final").GetString() == "direct", "Include-only mode must route default traffic direct");
+        var rules = route.GetProperty("rules");
+        // sniff, dns, blockAds, discord->phone
+        Assert(rules.GetArrayLength() == 4, $"Expected 4 rules in include-only+blockAds mode, got {rules.GetArrayLength()}");
+        Assert(rules[2].TryGetProperty("domain_suffix", out _), "BlockAds domain_suffix rule missing");
+        Assert(rules[3].GetProperty("outbound").GetString() == "phone", "Included apps must route to phone outbound");
+    }
+
+    private static void TestWlanProfileXml()
+    {
+        string xml = WlanNative.BuildWpa2ProfileXml("DIRECT-AL-My&Net", "pass<word>&123");
+        Assert(xml.Contains("DIRECT-AL-My&amp;Net"), "SSID XML escaping missing");
+        Assert(xml.Contains("pass&lt;word&gt;&amp;123"), "Passphrase XML escaping missing");
+        Assert(xml.Contains("<authentication>WPA2PSK</authentication>"), "WPA2PSK auth missing");
+        Assert(xml.Contains("<connectionMode>manual</connectionMode>"), "Manual connectionMode missing");
+    }
+
+    private static async Task TestStunDoctorAsync()
+    {
+        using var mockStun = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        int port = ((IPEndPoint)mockStun.Client.LocalEndPoint!).Port;
+
+        var serverTask = Task.Run(async () =>
+        {
+            var received = await mockStun.ReceiveAsync();
+            byte[] req = received.Buffer;
+            // Build valid RFC 5389 Binding Success Response with XOR-MAPPED-ADDRESS (198.51.100.42:54321)
+            byte[] resp = new byte[32];
+            resp[0] = 0x01; resp[1] = 0x01; // Binding Success
+            resp[2] = 0x00; resp[3] = 0x0C; // Attr len = 12
+            Array.Copy(req, 4, resp, 4, 16); // Magic cookie + Transaction ID
+            // Attribute 0x0020 (XOR-MAPPED-ADDRESS), len 8
+            resp[20] = 0x00; resp[21] = 0x20;
+            resp[22] = 0x00; resp[23] = 0x08;
+            resp[24] = 0x00; resp[25] = 0x01; // IPv4
+            ushort xPort = (ushort)(54321 ^ 0x2112);
+            resp[26] = (byte)(xPort >> 8); resp[27] = (byte)(xPort & 0xFF);
+            uint ip = (198u << 24) | (51u << 16) | (100u << 8) | 42u;
+            uint xIp = ip ^ 0x2112A442u;
+            resp[28] = (byte)(xIp >> 24); resp[29] = (byte)((xIp >> 16) & 0xFF);
+            resp[30] = (byte)((xIp >> 8) & 0xFF); resp[31] = (byte)(xIp & 0xFF);
+            await mockStun.SendAsync(resp, received.RemoteEndPoint);
+        });
+
+        var (ok, latencyMs, detail) = await NetworkDoctor.ProbeStunUdpAsync("127.0.0.1", port, timeoutMs: 2000);
+        await serverTask;
+        Assert(ok && latencyMs >= 0 && detail.Contains("IPv4"), $"STUN probe failed: ok={ok}, ms={latencyMs}, detail={detail}");
     }
 
     private static void TestLocalization()

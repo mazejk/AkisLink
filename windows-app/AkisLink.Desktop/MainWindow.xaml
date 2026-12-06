@@ -258,6 +258,7 @@
                                 </Border>
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="OpenWifiBtn" Click="OpenWifiBtn_Click"/>
+                                    <Button x:Name="JoinWifiBtn" Click="JoinWifiBtn_Click"/>
                                     <Button x:Name="DetectWifiBtn" Click="DetectWifiBtn_Click"/>
                                     <Button x:Name="CheckInternetBtn" Click="CheckInternetBtn_Click"/>
                                 </StackPanel>
@@ -330,11 +331,21 @@
                                     <TextBox x:Name="CustomDohBox" Visibility="Collapsed"/>
                                     <TextBlock x:Name="MtuLabel" FontSize="12"/>
                                     <TextBox x:Name="MtuBox"/>
+                                    <TextBlock x:Name="TunStackLabel" FontSize="12"/>
+                                    <ComboBox x:Name="TunStackCombo"/>
                                     <CheckBox x:Name="DataSaverCheck"/>
+                                    <CheckBox x:Name="BlockAdsCheck"/>
                                     <CheckBox x:Name="BypassLanCheck"/>
                                     <CheckBox x:Name="BlockQuicCheck"/>
+                                    <TextBlock x:Name="SplitTunnelModeLabel" FontSize="12"/>
+                                    <ComboBox x:Name="SplitTunnelModeCombo"/>
                                     <TextBlock x:Name="BypassAppsLabel" FontSize="12"/>
                                     <TextBox x:Name="BypassAppsBox"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <Button x:Name="PickAppsBtn" Padding="12,6" Click="PickAppsBtn_Click"/>
+                                        <Button x:Name="PresetDiscordBtn" Padding="12,6" Click="PresetDiscordBtn_Click"/>
+                                        <Button x:Name="PresetBrowsersBtn" Padding="12,6" Click="PresetBrowsersBtn_Click"/>
+                                    </StackPanel>
                                     <TextBlock x:Name="AdbPathLabel" FontSize="12"/>
                                     <TextBox x:Name="AdbPathBox"/>
                                     <CheckBox x:Name="Ipv6Check"/>

@@ -10,6 +10,16 @@ public sealed record GeneratedSingBoxConfig(string Json, int ApiPort, string Api
 
 public static class SingBoxConfigBuilder
 {
+    public const string DiscordPresetApps = "Discord.exe, DiscordPTB.exe, DiscordCanary.exe, Update.exe";
+    public const string BrowserPresetApps = "chrome.exe, msedge.exe, firefox.exe, brave.exe, opera.exe, opera_gx.exe, vivaldi.exe";
+
+    public static readonly string[] AdTelemetryDomainSuffixes =
+    [
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+        "adservice.google.com", "ads.tiktok.com", "telemetry.microsoft.com",
+        "vortex.data.microsoft.com", "settings-win.data.microsoft.com"
+    ];
+
     public static readonly string[] DataSaverProcesses =
     [
         "UsoClient.exe", "MoUsoCoreWorker.exe", "TiWorker.exe",
@@ -40,12 +50,14 @@ public static class SingBoxConfigBuilder
             throw new ArgumentException("MTU must be 1280 to 1500.");
 
         string effectiveInterface = isUsb ? "USB" : (string.IsNullOrWhiteSpace(resolvedWifiAdapter) ? "Wi-Fi" : resolvedWifiAdapter);
-        string[] bypassApps = SettingsStore.ParseAndValidateBypassApps(settings.BypassApps);
+        string[] appList = SettingsStore.ParseAndValidateBypassApps(settings.BypassApps);
+        bool includeOnly = string.Equals(settings.SplitTunnelMode, "include", StringComparison.OrdinalIgnoreCase) && appList.Length > 0;
         var (apiPort, apiSecret) = fixedApiPort.HasValue && !string.IsNullOrEmpty(fixedApiSecret)
             ? (fixedApiPort.Value, fixedApiSecret)
             : AllocateLoopbackApiCredentials();
 
-        var dnsServers = BuildDnsServers(settings.DnsPreset, settings.CustomDohUrl);
+        string effectiveDnsPreset = settings.BlockAds && settings.DnsPreset != "custom" ? "adguard" : settings.DnsPreset;
+        var dnsServers = BuildDnsServers(effectiveDnsPreset, settings.CustomDohUrl);
 
         var excludeAddresses = new List<string> { $"{effectiveServer}/32" };
         if (settings.BypassLan)
@@ -77,7 +89,7 @@ public static class SingBoxConfigBuilder
         }
 
         var outbounds = new List<object> { phoneOutbound };
-        if (bypassApps.Length > 0)
+        if (appList.Length > 0)
         {
             outbounds.Add(new Dictionary<string, object> { ["type"] = "direct", ["tag"] = "direct" });
         }
@@ -91,7 +103,15 @@ public static class SingBoxConfigBuilder
         {
             rules.Add(new Dictionary<string, object> { ["protocol"] = "quic", ["action"] = "reject" });
         }
-        if (settings.DataSaver)
+        if (settings.BlockAds)
+        {
+            rules.Add(new Dictionary<string, object>
+            {
+                ["domain_suffix"] = AdTelemetryDomainSuffixes,
+                ["action"] = "reject"
+            });
+        }
+        if (settings.DataSaver && !includeOnly)
         {
             rules.Add(new Dictionary<string, object>
             {
@@ -99,14 +119,16 @@ public static class SingBoxConfigBuilder
                 ["action"] = "reject"
             });
         }
-        if (bypassApps.Length > 0)
+        if (appList.Length > 0)
         {
             rules.Add(new Dictionary<string, object>
             {
-                ["process_name"] = bypassApps,
-                ["outbound"] = "direct"
+                ["process_name"] = appList,
+                ["outbound"] = includeOnly ? "phone" : "direct"
             });
         }
+
+        string stack = settings.TunStack is "gvisor" or "system" ? settings.TunStack : "mixed";
 
         var config = new Dictionary<string, object>
         {
@@ -115,7 +137,8 @@ public static class SingBoxConfigBuilder
             {
                 ["servers"] = dnsServers,
                 ["final"] = "mobile-dns",
-                ["strategy"] = settings.EnableIPv6 ? "prefer_ipv4" : "ipv4_only"
+                ["strategy"] = settings.EnableIPv6 ? "prefer_ipv4" : "ipv4_only",
+                ["independent_cache"] = true
             },
             ["inbounds"] = new object[]
             {
@@ -128,7 +151,9 @@ public static class SingBoxConfigBuilder
                     ["mtu"] = settings.Mtu,
                     ["auto_route"] = true,
                     ["strict_route"] = true,
-                    ["stack"] = "mixed",
+                    ["stack"] = stack,
+                    ["endpoint_independent_nat"] = true,
+                    ["udp_timeout"] = "3m",
                     ["route_exclude_address"] = excludeAddresses
                 }
             },
@@ -136,7 +161,7 @@ public static class SingBoxConfigBuilder
             ["route"] = new Dictionary<string, object>
             {
                 ["rules"] = rules,
-                ["final"] = "phone",
+                ["final"] = includeOnly ? "direct" : "phone",
                 ["auto_detect_interface"] = true
             },
             ["experimental"] = new Dictionary<string, object>

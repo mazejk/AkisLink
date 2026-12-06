@@ -9,7 +9,9 @@ public static class TelemetryClient
     private static readonly HttpClient Http = new(new SocketsHttpHandler
     {
         UseProxy = false,
-        ConnectTimeout = TimeSpan.FromMilliseconds(400)
+        ConnectTimeout = TimeSpan.FromMilliseconds(400),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30)
     })
     {
         Timeout = TimeSpan.FromMilliseconds(600)
@@ -25,10 +27,10 @@ public static class TelemetryClient
             {
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
             }
-            using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
+            using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode) return new TelemetrySnapshot { Available = false };
-            string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(json);
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
             long dl = doc.RootElement.TryGetProperty("downloadTotal", out var dlEl) ? dlEl.GetInt64() : 0;
             long ul = doc.RootElement.TryGetProperty("uploadTotal", out var ulEl) ? ulEl.GetInt64() : 0;
             int count = doc.RootElement.TryGetProperty("connections", out var cEl) && cEl.ValueKind == JsonValueKind.Array
