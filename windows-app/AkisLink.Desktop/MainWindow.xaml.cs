@@ -26,7 +26,9 @@ public partial class MainWindow : Window
     private readonly string _runtimeDir;
     private readonly string _settingsPath;
     private readonly string _historyPath;
+    private readonly string _profilesPath;
     private readonly string _versionString;
+    private List<SavedProfile> _profiles = [];
     private readonly DispatcherTimer _pollTimer;
     private readonly NotifyIcon _trayIcon;
     private readonly EventWaitHandle? _showWindowEvent;
@@ -91,6 +93,7 @@ public partial class MainWindow : Window
         Directory.CreateDirectory(_runtimeDir);
         _settingsPath = Path.Combine(_runtimeDir, smokeTest ? "smoke-settings.json" : "user-settings.json");
         _historyPath = Path.Combine(_runtimeDir, smokeTest ? "smoke-history.json" : "session-history.json");
+        _profilesPath = Path.Combine(_runtimeDir, smokeTest ? "smoke-profiles.json" : "profiles.json");
         _versionString = ReadVersionString();
         if (!smokeTest)
         {
@@ -100,13 +103,27 @@ public partial class MainWindow : Window
 
         var (loaded, warn) = smokeTest ? (SettingsStore.CreateDefaults(), false) : SettingsStore.Load(_settingsPath);
         _settings = loaded;
-        if (!smokeTest)
+        if (smokeTest)
+        {
+            _settings.SimpleMode = false;
+            _settings.SetupCompleted = true;
+        }
+        else
         {
             _settings.StartWithWindows = StartupManager.IsEnabled();
         }
         _loadWarning = warn;
+        _profiles = ProfileStore.LoadAll(_profilesPath);
 
         InitializeComponent();
+
+        // Scale window comfortably to the user's screen work area so controls never feel cramped or clipped.
+        if (!smokeTest)
+        {
+            var wa = SystemParameters.WorkArea;
+            Width = Math.Clamp(wa.Width * 0.72, 920, 1140);
+            Height = Math.Clamp(wa.Height * 0.86, 680, 880);
+        }
 
         _healthHttp = new HttpClient(new SocketsHttpHandler { UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(4) })
         {
@@ -153,7 +170,14 @@ public partial class MainWindow : Window
             }
             else
             {
-                Loaded += async (_, _) => await PollTickAsync();
+                Loaded += async (_, _) =>
+                {
+                    await PollTickAsync();
+                    if (!_settings.SetupCompleted)
+                    {
+                        RunSetupWizard();
+                    }
+                };
             }
         }
     }
@@ -388,45 +412,146 @@ public partial class MainWindow : Window
         ShowPage(_pageIndex);
     }
 
+    private void RefreshProfilesUi()
+    {
+        _profiles = ProfileStore.LoadAll(_profilesPath);
+        string selected = ProfileCombo.SelectedItem as string ?? _settings.ActiveProfileName;
+        ProfileCombo.Items.Clear();
+        if (_profiles.Count == 0)
+        {
+            ProfileCombo.Items.Add(T("(No saved profiles yet)", "(Henüz kayıtlı profil yok)"));
+            ProfileCombo.SelectedIndex = 0;
+            LoadProfileBtn.IsEnabled = false;
+            DeleteProfileBtn.IsEnabled = false;
+        }
+        else
+        {
+            foreach (var p in _profiles) ProfileCombo.Items.Add(p.Name);
+            int idx = _profiles.FindIndex(p => p.Name.Equals(selected, StringComparison.OrdinalIgnoreCase));
+            ProfileCombo.SelectedIndex = idx >= 0 ? idx : 0;
+            LoadProfileBtn.IsEnabled = !(_active || _pending);
+            DeleteProfileBtn.IsEnabled = true;
+        }
+    }
+
+    private void RunSetupWizard()
+    {
+        var wizard = new SetupWizardWindow(
+            _settings,
+            Resources,
+            onPreviewAppearance: (lang, theme) =>
+            {
+                _settings.Language = lang;
+                _settings.Theme = theme;
+                RefreshLanguageAndTheme();
+            })
+        {
+            Owner = this
+        };
+
+        bool? result = wizard.ShowDialog();
+        if (result == true)
+        {
+            _settings = wizard.ResultSettings.Clone();
+            _settings.SetupCompleted = true;
+            SaveCurrentSettings();
+            PopulateControlsFromSettings();
+            RefreshLanguageAndTheme();
+            ValidationText.Text = T("Setup completed! You are ready to connect.", "Kurulum tamamlandı! Bağlanmaya hazırsınız.");
+        }
+        else
+        {
+            _settings.SetupCompleted = true;
+            SaveCurrentSettings();
+            RefreshLanguageAndTheme();
+        }
+    }
+
+    private void ComboBox_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        // Prevent accidental dropdown value changes when scrolling down/up the Settings page.
+        if (sender is System.Windows.Controls.ComboBox cb && !cb.IsDropDownOpen)
+        {
+            e.Handled = true;
+            var forwarded = new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+            {
+                RoutedEvent = UIElement.MouseWheelEvent,
+                Source = sender
+            };
+            PageHost.RaiseEvent(forwarded);
+        }
+    }
+
     private void RefreshLanguageAndTheme()
     {
+        bool simple = _settings.SimpleMode;
         EnglishButton.IsEnabled = _settings.Language != "en";
         TurkishButton.IsEnabled = _settings.Language != "tr";
+        ModeToggleBtn.Content = simple
+            ? T("Mode: Simple", "Mod: Basit")
+            : T("Mode: Advanced", "Mod: Gelişmiş");
         TaglineText.Text = T("Mobile internet, made simple", "Mobil internet, kolayca");
 
         NavConnection.Content = T("Connection", "Bağlantı");
         NavSettings.Content = T("Settings", "Ayarlar");
         NavGuide.Content = T("Guide", "Rehber");
-        NavDiagnostics.Content = T("Diagnostics", "Tanılama");
+        NavDiagnostics.Content = simple ? T("Status & Logs", "Durum") : T("Diagnostics", "Tanılama");
 
-        HomeHeadline.Text = T("Your phone. Your connection.", "Telefonunuz. Bağlantınız.");
-        WifiModeBtn.Content = T("Wi-Fi Hotspot", "Wi-Fi Erişim Noktası");
-        UsbRndisModeBtn.Content = T("USB Direct (No ADB)", "USB Doğrudan (ADB'siz)");
-        UsbModeBtn.Content = T("USB Cable (ADB)", "USB Kablo (ADB)");
+        HomeHeadline.Text = simple
+            ? T("Share your phone's internet", "Telefon internetini paylaş")
+            : T("Your phone. Your connection.", "Telefonunuz. Bağlantınız.");
+        WifiModeBtn.Content = T("Wi-Fi Hotspot", "Wi-Fi");
+        UsbRndisModeBtn.Content = simple ? T("USB Cable (Fast)", "USB Kablo (Hızlı)") : T("USB Direct (No ADB)", "USB Doğrudan (ADB'siz)");
+        UsbModeBtn.Content = simple ? T("USB Alternative", "USB Alternatif") : T("USB Cable (ADB)", "USB Kablo (ADB)");
         SsidLabel.Text = T("Phone Wi-Fi network", "Telefon Wi-Fi ağı");
         OpenWifiBtn.Content = T("Open Wi-Fi", "Wi-Fi aç");
         JoinWifiBtn.Content = T("Join Wi-Fi…", "Wi-Fi'a katıl…");
         DetectWifiBtn.Content = T("Detect Wi-Fi", "Wi-Fi algıla");
-        CheckInternetBtn.Content = T("Network Doctor", "Ağ Doktoru");
+        CheckInternetBtn.Content = simple ? T("Test internet", "İnterneti test et") : T("Network Doctor", "Ağ Doktoru");
         PresetTitle.Text = T("Choose a preset on your phone", "Telefonda bir ön ayar seçin");
         PresetBody.Text = T(
             "Default • mobile forwarding, DPI bypass off.\nDefault + DPI Bypass • adds the tested OOB method for restricted platforms.\nSmart Auto-Bypass • connects directly first and enables OOB only when blocked.\nCustom • tune methods or run the carrier strategy tester on your phone.",
             "Varsayılan • mobil iletim, DPI engel aşma kapalı.\nVarsayılan + DPI engel aşma • kısıtlı platformlar için test edilmiş OOB yöntemini ekler.\nAkıllı Otomatik Engel Aşma • önce doğrudan bağlanır, yalnızca engelde OOB açar.\nÖzel • telefonda yöntemleri ayarlayın veya operatör testini çalıştırın.");
-        TrayNote.Text = T("Closing hides the app in the tray. Disconnect stops routing.", "Kapatmak uygulamayı sistem tepsisine gizler. Bağlantıyı kes, yönlendirmeyi durdurur.");
+        TrayNote.Text = simple
+            ? T("Closing hides AkisLink in the taskbar tray.", "Kapatınca AkisLink sağ alt tepsiye gizlenir.")
+            : T("Closing hides the app in the tray. Disconnect stops routing.", "Kapatmak uygulamayı sistem tepsisine gizler. Bağlantıyı kes, yönlendirmeyi durdurur.");
 
-        SettingsHeadline.Text = T("Make it yours", "Size göre ayarlayın");
+        SettingsHeadline.Text = simple ? T("Settings", "Ayarlar") : T("Make it yours", "Size göre ayarlayın");
+        ExperienceTitle.Text = T("Experience Mode & Setup Wizard", "Kullanım Modu ve Kurulum Sihirbazı");
+        ExperienceDesc.Text = simple
+            ? T("Simple Mode keeps screens calm and easy to read. Switch to Advanced Mode anytime for full network tuning.", "Basit Mod ekranları sade ve anlaşılır tutar. Tüm ağ ayarları için istediğiniz zaman Gelişmiş Mod'a geçebilirsiniz.")
+            : T("Advanced Mode unlocks DNS/DoH, MTU, SplitWire app picker, ad blocking, and detailed diagnostics.", "Gelişmiş Mod; DNS/DoH, MTU, SplitWire uygulama seçici, reklam engelleyici ve ayrıntılı tanılamayı açar.");
+        SimpleModeBtn.Content = T("Simple Mode", "Basit Mod");
+        AdvancedModeBtn.Content = T("Advanced Mode", "Gelişmiş Mod");
+        RunWizardBtn.Content = T("Run setup wizard again", "Kurulum sihirbazını tekrar aç");
+
         AppearanceTitle.Text = T("Appearance & Behavior", "Görünüm ve Davranış");
+        string resetLabel = T("Reset to defaults", "Varsayılana dön");
+        ResetAppearanceBtn.Content = resetLabel;
+        ResetRoutingBtn.Content = resetLabel;
+        ResetLimitsBtn.Content = resetLabel;
+        ResetNetworkBtn.Content = T("Reset network defaults", "Ağı varsayılana dön");
         ThemeSystemBtn.Content = T("System", "Sistem");
         ThemeLightBtn.Content = T("Light", "Açık");
         ThemeDarkBtn.Content = T("Dark", "Koyu");
         MinimizeToTrayCheck.Content = T("Close to tray", "Kapatınca sistem tepsisine gizle");
         StartWithWindowsCheck.Content = T("Start minimized with Windows", "Windows ile birlikte tepside başlat");
-        AutoConnectCheck.Content = T("Auto-connect when phone hotspot or USB phone is detected", "Telefon erişim noktası veya USB telefonu algılandığında otomatik bağlan");
+        AutoConnectCheck.Content = T("Auto-connect when phone is detected", "Telefon algılandığında otomatik bağlan");
 
-        ServiceTitle.Text = T("Routing Mode & Background Service", "Yönlendirme Modu ve Arka Plan Hizmeti");
+        ServiceTitle.Text = simple
+            ? T("One-Click Connect (No Admin Popups)", "Tek Tık Bağlantı (Yönetici Onayı Olmadan)")
+            : T("Routing Mode & Background Service", "Yönlendirme Modu ve Arka Plan Hizmeti");
         RoutingModeLabel.Text = T("Routing mode • System Proxy works even without Windows Administrator rights", "Yönlendirme modu • Sistem Proxy, Windows Yönetici izni olmadan bile çalışır");
         InstallServiceBtn.Content = T("Install / Start Service", "Hizmeti Kur / Başlat");
         UninstallServiceBtn.Content = T("Uninstall Service", "Hizmeti Kaldır");
+
+        ProfilesTitle.Text = T("Profiles & Backup (Import / Export)", "Profiller ve Yedekleme (İçe / Dışa Aktar)");
+        ProfilesDesc.Text = T("Save different setups (e.g. Home, Gaming, School) and switch or share them as a JSON file.", "Farklı ayarları profil olarak kaydedin (örn. Ev, Oyun, Okul) veya JSON dosyası olarak yedekleyip aktarın.");
+        LoadProfileBtn.Content = T("Load", "Yükle");
+        SaveProfileBtn.Content = T("Save current…", "Mevcut ayarı kaydet…");
+        DeleteProfileBtn.Content = T("Delete", "Sil");
+        ExportSettingsBtn.Content = T("Export JSON…", "Dışa aktar…");
+        ImportSettingsBtn.Content = T("Import JSON…", "İçe aktar…");
 
         GuardsUpdatesTitle.Text = T("Data Limit & Updates", "Veri Sınırı ve Güncellemeler");
         DataLimitLabel.Text = T("Session data limit warning / auto-disconnect", "Oturum veri sınırı uyarısı / otomatik kesme");
@@ -434,6 +559,10 @@ public partial class MainWindow : Window
         CheckUpdatesBtn.Content = T("Check for updates", "Güncellemeleri kontrol et");
         InstallUpdateBtn.Content = T("Download & install update", "Güncellemeyi indir ve kur");
         OpenReleaseBtn.Content = T("Open release page", "Sürüm sayfasını aç");
+
+        FactoryResetTitle.Text = T("Reset Everything", "Her Şeyi Sıfırla");
+        FactoryResetDesc.Text = T("Restores all settings to factory defaults, clears saved profiles and session history, and re-enables the setup wizard.", "Tüm ayarları fabrika varsayılanlarına döndürür, kayıtlı profilleri ve oturum geçmişini temizler.");
+        FactoryResetBtn.Content = T("Reset all settings to defaults…", "Tüm ayarları sıfırla…");
 
         AdvancedToggle.Content = T("Advanced connection settings", "Gelişmiş bağlantı ayarları");
         PhoneIpLabel.Text = T("Phone IPv4 address • shown by the phone", "Telefon IPv4 adresi • telefonda gösterilir");
@@ -497,6 +626,7 @@ public partial class MainWindow : Window
         RefreshDataLimitChoices();
         RefreshRoutingModeChoices();
         RefreshTunAndSplitChoices();
+        RefreshProfilesUi();
         RefreshHistoryUi();
         ApplyTheme();
         UpdateUiState();
@@ -837,19 +967,31 @@ public partial class MainWindow : Window
 
     private void UpdateUiState(string sessionTotal = "")
     {
+        bool simple = _settings.SimpleMode;
         bool isUsbAdb = _settings.ConnectionMode == "usb";
         bool isUsbRndis = _settings.ConnectionMode == "usb_rndis";
         bool isAnyUsb = isUsbAdb || isUsbRndis;
         bool isProxyMode = _settings.RoutingMode == "proxy";
+
+        PresetCard.Visibility = simple ? Visibility.Collapsed : Visibility.Visible;
+        RoutingModePanel.Visibility = simple ? Visibility.Collapsed : Visibility.Visible;
+        ResetRoutingBtn.Visibility = simple ? Visibility.Collapsed : Visibility.Visible;
+        AdvancedSection.Visibility = simple ? Visibility.Collapsed : Visibility.Visible;
+        if (simple) AdvancedToggle.IsChecked = false;
+
         RoutingBadgeText.Visibility = isProxyMode ? Visibility.Visible : Visibility.Collapsed;
-        RoutingBadgeText.Text = T(
-            "System Proxy Mode (No Admin needed) • Routes browsers & proxy-aware apps via phone :8080",
-            "Sistem Proxy Modu (Yönetici gerekmez) • Tarayıcıları ve proxy destekli uygulamaları telefon :8080 üzerinden yönlendirir");
+        RoutingBadgeText.Text = simple
+            ? T("Browser Proxy Mode (No Admin needed)", "Tarayıcı Proxy Modu (Yönetici gerekmez)")
+            : T("System Proxy Mode (No Admin needed) • Routes browsers & proxy-aware apps via phone :8080",
+                "Sistem Proxy Modu (Yönetici gerekmez) • Tarayıcıları ve proxy destekli uygulamaları telefon :8080 üzerinden yönlendirir");
         WifiFieldsPanel.Visibility = isAnyUsb ? Visibility.Collapsed : Visibility.Visible;
         UsbNoticeText.Visibility = isAnyUsb ? Visibility.Visible : Visibility.Collapsed;
         UsbNoticeText.Text = isUsbRndis
-            ? T("USB Direct (No ADB): fastest cable mode — turn on Android USB Tethering, tap Start in USB Direct on your phone, and click Connect (zero USB debugging or adb needed).",
-                "USB Doğrudan (ADB'siz): en hızlı kablo modu — Android USB İnternet Paylaşımı'nı açın, telefonda USB Doğrudan'ı başlatın ve Bağlan'a tıklayın (USB hata ayıklama veya adb gerekmez).")
+            ? (simple
+                ? T("Plug in USB, turn on USB Tethering on your phone, start USB Cable in AkisLink on the phone, then click Connect.",
+                    "USB kablosunu takın, telefonda USB İnternet Paylaşımı'nı ve AkisLink'te USB Kablo'yu açıp Bağlan'a tıklayın.")
+                : T("USB Direct (No ADB): fastest cable mode — turn on Android USB Tethering, tap Start in USB Direct on your phone, and click Connect (zero USB debugging or adb needed).",
+                    "USB Doğrudan (ADB'siz): en hızlı kablo modu — Android USB İnternet Paylaşımı'nı açın, telefonda USB Doğrudan'ı başlatın ve Bağlan'a tıklayın (USB hata ayıklama veya adb gerekmez)."))
             : T("USB Cable (ADB) shares full browsing, voice, and gaming over a phone cable while charging (requires USB debugging and adb).",
                 "USB Kablo (ADB) şarj ederken tek kablo üzerinden tam gezinme, ses ve oyun paylaşır (USB hata ayıklama ve adb gerekir).");
         OpenWifiBtn.Visibility = isAnyUsb ? Visibility.Collapsed : Visibility.Visible;
@@ -860,41 +1002,48 @@ public partial class MainWindow : Window
         WifiModeBtn.BorderBrush = !isAnyUsb ? AccentBrush : lineBrush;
         UsbRndisModeBtn.BorderBrush = isUsbRndis ? AccentBrush : lineBrush;
         UsbModeBtn.BorderBrush = isUsbAdb ? AccentBrush : lineBrush;
+        SimpleModeBtn.BorderBrush = simple ? AccentBrush : lineBrush;
+        AdvancedModeBtn.BorderBrush = !simple ? AccentBrush : lineBrush;
         WifiModeBtn.IsEnabled = !(_active || _pending);
         UsbRndisModeBtn.IsEnabled = !(_active || _pending);
         UsbModeBtn.IsEnabled = !(_active || _pending);
+        LoadProfileBtn.IsEnabled = _profiles.Count > 0 && !(_active || _pending);
 
         if (_active)
         {
+            StatusDot.Fill = (SolidColorBrush)new BrushConverter().ConvertFromString("#22C55E")!;
             StatusText.Text = _healthCode == "PASS"
-                ? T("Internet check passed", "İnternet kontrolü başarılı")
-                : T("Routing ready • internet check needed", "Yönlendirme hazır • internet kontrolü gerekli");
-            StatusText.Foreground = _healthCode == "PASS" ? System.Windows.Media.Brushes.ForestGreen : System.Windows.Media.Brushes.SteelBlue;
-            HintText.Text = T(
-                "The forwarding engine is running. Use Network Doctor to verify latency & UDP; test individual apps separately.",
-                "İletim motoru çalışıyor. Gecikme ve UDP'yi doğrulamak için Ağ Doktoru'nu kullanın; uygulamaları ayrıca test edin.");
+                ? (simple ? T("Connected • Internet works", "Bağlı • İnternet çalışıyor") : T("Internet check passed", "İnternet kontrolü başarılı"))
+                : (simple ? T("Connected", "Bağlı") : T("Routing ready • internet check needed", "Yönlendirme hazır • internet kontrolü gerekli"));
+            StatusText.Foreground = (System.Windows.Media.Brush)Resources["Ink"];
+            HintText.Text = simple
+                ? T("You are online through your phone. Click Test internet anytime to double-check.", "Telefonunuz üzerinden internete bağlısınız. İsterseniz İnterneti test et ile doğrulayabilirsiniz.")
+                : T("The forwarding engine is running. Use Network Doctor to verify latency & UDP; test individual apps separately.",
+                    "İletim motoru çalışıyor. Gecikme ve UDP'yi doğrulamak için Ağ Doktoru'nu kullanın; uygulamaları ayrıca test edin.");
         }
         else if (_pending)
         {
-            StatusText.Text = T("Waiting for phone", "Telefon bekleniyor");
-            StatusText.Foreground = System.Windows.Media.Brushes.DarkOrange;
+            StatusDot.Fill = (SolidColorBrush)new BrushConverter().ConvertFromString("#F59E0B")!;
+            StatusText.Text = T("Connecting…", "Bağlanıyor…");
+            StatusText.Foreground = (System.Windows.Media.Brush)Resources["Ink"];
             HintText.Text = isUsbRndis
-                ? T("Plug in your USB cable, enable Android USB Tethering, and start USB Direct in AkisLink on your phone.", "USB kablosunu takın, Android USB İnternet Paylaşımı'nı açın ve telefondaki AkisLink'te USB Doğrudan'ı başlatın.")
+                ? T("Plug in your USB cable, enable USB Tethering on your phone, and start USB Direct in the phone app.", "USB kablosunu takın, telefonda USB İnternet Paylaşımı'nı açın ve telefon uygulamasında USB Doğrudan'ı başlatın.")
                 : isUsbAdb
-                    ? T("Plug in your phone over USB and start USB ADB sharing in AkisLink on your phone. Cancel stops waiting.", "Telefonu USB ile bağlayın ve telefondaki AkisLink'te USB ADB paylaşımını başlatın. İptal et, beklemeyi durdurur.")
-                    : T("Join the selected hotspot in Windows Wi-Fi. Cancel stops waiting.", "Windows Wi-Fi'dan seçili erişim noktasına katılın. İptal et, beklemeyi durdurur.");
+                    ? T("Plug in your phone over USB and start USB ADB in the phone app.", "Telefonu USB ile bağlayın ve telefon uygulamasında USB ADB'yi başlatın.")
+                    : T("Join your phone's Wi-Fi network to finish connecting.", "Bağlantıyı tamamlamak için telefonunuzun Wi-Fi ağına katılın.");
         }
         else
         {
-            StatusText.Text = T("Disconnected", "Bağlantı kesildi");
-            StatusText.Foreground = System.Windows.Media.Brushes.Gray;
+            StatusDot.Fill = (SolidColorBrush)new BrushConverter().ConvertFromString("#64748B")!;
+            StatusText.Text = simple ? T("Ready to connect", "Bağlanmaya hazır") : T("Disconnected", "Bağlantı kesildi");
+            StatusText.Foreground = (System.Windows.Media.Brush)Resources["Ink"];
             HintText.Text = !string.IsNullOrEmpty(_lastError)
                 ? Strings.RecoveryMessage(_settings.Language, _lastError)
                 : isUsbRndis
-                    ? T("Plug in USB, enable Android USB Tethering, start USB Direct on your phone, and click Connect.", "USB'yi takın, Android USB İnternet Paylaşımı'nı açın, telefonda USB Doğrudan'ı başlatıp Bağlan'a tıklayın.")
+                    ? T("Turn on USB Tethering on your phone, start sharing there, and click Connect.", "Telefonda USB İnternet Paylaşımı'nı ve paylaşımı açıp Bağlan'a tıklayın.")
                     : isUsbAdb
-                        ? T("Switch your phone AkisLink app to USB ADB, start sharing, plug in USB, and click Connect.", "Telefonunuzdaki AkisLink'i USB ADB moduna alın, paylaşımı başlatın, USB'yi takıp Bağlan'a tıklayın.")
-                        : T("Start sharing on the phone, join its Wi-Fi network, and click Connect.", "Telefonda paylaşımı başlatın, Wi-Fi ağına katılın ve Bağlan'a tıklayın.");
+                        ? T("Start USB ADB on your phone, plug in the cable, and click Connect.", "Telefonda USB ADB'yi başlatın, kabloyu takıp Bağlan'a tıklayın.")
+                        : T("Start sharing on your phone, join its Wi-Fi, and click Connect.", "Telefonda paylaşımı başlatın, Wi-Fi ağına katılıp Bağlan'a tıklayın.");
         }
 
         string actionLabel = _active
@@ -916,7 +1065,7 @@ public partial class MainWindow : Window
                      PhoneIpBox, PortBox, AdapterCombo, DnsCombo, CustomDohBox, MtuBox, TunStackCombo,
                      DataSaverCheck, BlockAdsCheck, BypassLanCheck, BlockQuicCheck, SplitTunnelModeCombo,
                      BypassAppsBox, PickAppsBtn, PresetDiscordBtn, PresetBrowsersBtn, AdbPathBox,
-                     Ipv6Check, PasteSetupBtn, SaveSettingsBtn, GamingPresetBtn, DiscardSettingsBtn
+                     Ipv6Check, PasteSetupBtn, SaveSettingsBtn, GamingPresetBtn, ResetNetworkBtn, DiscardSettingsBtn
                  })
         {
             ctrl.IsEnabled = allowEdit;
@@ -942,8 +1091,12 @@ public partial class MainWindow : Window
                     $"Ağ Doktoru ({_healthAt}): HTTPS ort. {_healthLatencyMs} ms (jitter {_healthJitterMs} ms) • {_healthUdpSummary}")
                 : T($"HTTPS check passed at {_healthAt}. This verifies one endpoint, not every app.", $"HTTPS kontrolü {_healthAt} saatinde başarılı oldu. Bu, her uygulamayı değil, tek uç noktayı doğrular."),
             "FAIL" => T("Network Doctor failed. Confirm mobile data; try Smart Auto-Bypass or OOB on the phone, then retry.", "Ağ Doktoru başarısız. Mobil veriyi doğrulayın; telefonda Akıllı Otomatik Engel Aşma veya OOB deneyip tekrar deneyin."),
-            "CHECKING" => T("Running Network Doctor (3x HTTPS latency + jitter + STUN UDP check)…", "Ağ Doktoru çalışıyor (3x HTTPS gecikme + jitter + STUN UDP testi)…"),
-            _ => T("Run Network Doctor while connected to verify HTTPS latency, jitter, and UDP voice/gaming reachability.", "HTTPS gecikmesi, jitter ve UDP ses/oyun erişimini doğrulamak için bağlıyken Ağ Doktoru'nu çalıştırın.")
+            "CHECKING" => simple
+                ? T("Testing your internet connection…", "İnternet bağlantınız test ediliyor…")
+                : T("Running Network Doctor (3x HTTPS latency + jitter + STUN UDP check)…", "Ağ Doktoru çalışıyor (3x HTTPS gecikme + jitter + STUN UDP testi)…"),
+            _ => simple
+                ? T("Click Test internet while connected to confirm your connection works.", "Bağlıyken bağlantınızın çalıştığını doğrulamak için İnterneti test et'e tıklayın.")
+                : T("Run Network Doctor while connected to verify HTTPS latency, jitter, and UDP voice/gaming reachability.", "HTTPS gecikmesi, jitter ve UDP ses/oyun erişimini doğrulamak için bağlıyken Ağ Doktoru'nu çalıştırın.")
         };
 
         string diag = $"AkisLink {_versionString} (Native C# WPF)\r\n" +
@@ -1323,6 +1476,197 @@ public partial class MainWindow : Window
     }
     private void EnglishButton_Click(object sender, RoutedEventArgs e) { _settings.Language = "en"; ValidationText.Text = ""; SaveCurrentSettings(); RefreshLanguageAndTheme(); }
     private void TurkishButton_Click(object sender, RoutedEventArgs e) { _settings.Language = "tr"; ValidationText.Text = ""; SaveCurrentSettings(); RefreshLanguageAndTheme(); }
+    private void ModeToggleBtn_Click(object sender, RoutedEventArgs e) { _settings.SimpleMode = !_settings.SimpleMode; ValidationText.Text = ""; SaveCurrentSettings(); RefreshLanguageAndTheme(); }
+    private void SimpleModeBtn_Click(object sender, RoutedEventArgs e) { _settings.SimpleMode = true; ValidationText.Text = ""; SaveCurrentSettings(); RefreshLanguageAndTheme(); }
+    private void AdvancedModeBtn_Click(object sender, RoutedEventArgs e) { _settings.SimpleMode = false; ValidationText.Text = ""; SaveCurrentSettings(); RefreshLanguageAndTheme(); }
+    private void RunWizardBtn_Click(object sender, RoutedEventArgs e) => RunSetupWizard();
+
+    private void ResetAppearanceBtn_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsStore.ResetAppearanceDefaults(_settings);
+        if (!_smokeTest) StartupManager.SetEnabled(false, "");
+        SaveCurrentSettings();
+        PopulateControlsFromSettings();
+        RefreshLanguageAndTheme();
+        ValidationText.Text = T("Appearance & behavior restored to defaults.", "Görünüm ve davranış varsayılana döndürüldü.");
+    }
+
+    private void ResetRoutingBtn_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsStore.ResetRoutingDefaults(_settings);
+        SaveCurrentSettings();
+        PopulateControlsFromSettings();
+        RefreshLanguageAndTheme();
+        ValidationText.Text = T("Routing mode restored to default (Full Device TUN).", "Yönlendirme modu varsayılana döndürüldü (Tüm Cihaz TUN).");
+    }
+
+    private void ResetLimitsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.SessionDataLimitGb = 0;
+        _settings.AutoDisconnectOnLimit = false;
+        _dataLimitWarned = false;
+        SaveCurrentSettings();
+        PopulateControlsFromSettings();
+        RefreshDataLimitChoices();
+        ValidationText.Text = T("Data limit restored to default (Off).", "Veri sınırı varsayılana döndürüldü (Kapalı).");
+    }
+
+    private void ResetNetworkBtn_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsStore.ResetNetworkDefaults(_settings);
+        SaveCurrentSettings();
+        PopulateControlsFromSettings();
+        RefreshDnsChoices();
+        RefreshTunAndSplitChoices();
+        UpdateUiState();
+        ValidationText.Text = T("Advanced network settings restored to defaults (Data Saver OFF).", "Gelişmiş ağ ayarları varsayılana döndürüldü (Veri Tasarrufu KAPALI).");
+    }
+
+    private async void FactoryResetBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var confirm = System.Windows.MessageBox.Show(
+            this,
+            T("This will reset ALL AkisLink settings to factory defaults, delete saved profiles and local session history, and disconnect any active session.\n\nAre you sure?",
+              "Bu işlem TÜM AkisLink ayarlarını fabrika varsayılanlarına döndürecek, kayıtlı profilleri ve oturum geçmişini silecek ve etkin bağlantıyı kesecektir.\n\nEmin misiniz?"),
+            T("Confirm full reset", "Tam sıfırlamayı onayla"),
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        if (_active || _pending) await StopConnectionAsync();
+        if (!_smokeTest) StartupManager.SetEnabled(false, "");
+        ProfileStore.ClearAll(_profilesPath);
+        SessionHistoryStore.Clear(_historyPath);
+        string keepLang = _settings.Language;
+        _settings = SettingsStore.CreateDefaults();
+        _settings.Language = keepLang;
+        _settings.SetupCompleted = true;
+        SaveCurrentSettings();
+        PopulateControlsFromSettings();
+        RefreshLanguageAndTheme();
+        ValidationText.Text = T("All settings, profiles, and history have been reset to defaults.", "Tüm ayarlar, profiller ve geçmiş varsayılana sıfırlandı.");
+    }
+
+    private void SaveProfileBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Window
+        {
+            Owner = this,
+            Title = T("Save Profile", "Profil Kaydet"),
+            Width = 400,
+            Height = 200,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            Background = (System.Windows.Media.Brush)Resources["Canvas"],
+            Foreground = (System.Windows.Media.Brush)Resources["Ink"],
+            FontFamily = FontFamily,
+            FontSize = 13.5
+        };
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        panel.Children.Add(new TextBlock { Text = T("Enter a name for this profile (e.g. Home, Gaming, School):", "Bu profil için bir ad girin (örn. Ev, Oyun, Okul):"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
+        var nameBox = new System.Windows.Controls.TextBox
+        {
+            Text = string.IsNullOrWhiteSpace(_settings.ActiveProfileName) ? "My Profile" : _settings.ActiveProfileName,
+            Background = (System.Windows.Media.Brush)Resources["Field"],
+            Foreground = (System.Windows.Media.Brush)Resources["Ink"],
+            BorderBrush = (System.Windows.Media.Brush)Resources["Line"],
+            Padding = new Thickness(10, 7, 10, 7),
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        panel.Children.Add(nameBox);
+        var row = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
+        var cancel = new System.Windows.Controls.Button { Content = T("Cancel", "İptal"), Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 8, 0) };
+        cancel.Click += (_, _) => dlg.DialogResult = false;
+        var ok = new System.Windows.Controls.Button { Content = T("Save", "Kaydet"), Padding = new Thickness(14, 7, 14, 7), Background = (SolidColorBrush)new BrushConverter().ConvertFromString("#1277C7")!, Foreground = System.Windows.Media.Brushes.White };
+        ok.Click += (_, _) => dlg.DialogResult = true;
+        row.Children.Add(cancel); row.Children.Add(ok);
+        panel.Children.Add(row);
+        dlg.Content = panel;
+        if (dlg.ShowDialog() != true) return;
+
+        string clean = ProfileStore.SanitizeName(nameBox.Text);
+        if (string.IsNullOrEmpty(clean))
+        {
+            ValidationText.Text = T("Enter a valid profile name.", "Geçerli bir profil adı girin.");
+            return;
+        }
+        _settings.ActiveProfileName = clean;
+        SaveCurrentSettings();
+        ProfileStore.SaveProfile(_profilesPath, clean, _settings);
+        RefreshProfilesUi();
+        ValidationText.Text = T($"Saved profile: {clean}", $"Profil kaydedildi: {clean}");
+    }
+
+    private void LoadProfileBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_profiles.Count == 0 || ProfileCombo.SelectedIndex < 0 || ProfileCombo.SelectedIndex >= _profiles.Count) return;
+        var chosen = _profiles[ProfileCombo.SelectedIndex];
+        bool keepSetup = _settings.SetupCompleted;
+        _settings = chosen.Settings.Clone();
+        _settings.ActiveProfileName = chosen.Name;
+        _settings.SetupCompleted = keepSetup;
+        SaveCurrentSettings();
+        PopulateControlsFromSettings();
+        RefreshLanguageAndTheme();
+        ValidationText.Text = T($"Loaded profile: {chosen.Name}", $"Profil yüklendi: {chosen.Name}");
+    }
+
+    private void DeleteProfileBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_profiles.Count == 0 || ProfileCombo.SelectedIndex < 0 || ProfileCombo.SelectedIndex >= _profiles.Count) return;
+        string name = _profiles[ProfileCombo.SelectedIndex].Name;
+        ProfileStore.DeleteProfile(_profilesPath, name);
+        RefreshProfilesUi();
+        ValidationText.Text = T($"Deleted profile: {name}", $"Profil silindi: {name}");
+    }
+
+    private void ExportSettingsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = T("Export AkisLink settings", "AkisLink ayarlarını dışa aktar"),
+            Filter = "AkisLink JSON (*.json)|*.json",
+            FileName = $"akislink-settings-{DateTime.Now:yyyyMMdd}.json"
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            ProfileStore.ExportToFile(dlg.FileName, _settings, _profiles);
+            ValidationText.Text = T("Settings and profiles exported successfully.", "Ayarlar ve profiller başarıyla dışa aktarıldı.");
+        }
+        catch (Exception ex)
+        {
+            ValidationText.Text = T($"Export failed: {ex.Message}", $"Dışa aktarma başarısız: {ex.Message}");
+        }
+    }
+
+    private void ImportSettingsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = T("Import AkisLink settings", "AkisLink ayarlarını içe aktar"),
+            Filter = "AkisLink JSON (*.json)|*.json"
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            var bundle = ProfileStore.ImportFromFile(dlg.FileName);
+            _settings = bundle.Settings.Clone();
+            _settings.SetupCompleted = true;
+            SaveCurrentSettings();
+            foreach (var p in bundle.Profiles)
+            {
+                ProfileStore.SaveProfile(_profilesPath, p.Name, p.Settings);
+            }
+            PopulateControlsFromSettings();
+            RefreshLanguageAndTheme();
+            ValidationText.Text = T($"Imported settings and {bundle.Profiles.Count} profile(s).", $"Ayarlar ve {bundle.Profiles.Count} profil içe aktarıldı.");
+        }
+        catch
+        {
+            ValidationText.Text = T("Could not import this file. Choose a valid AkisLink JSON export.", "Bu dosya içe aktarılamadı. Geçerli bir AkisLink JSON dosyası seçin.");
+        }
+    }
     private void WifiModeBtn_Click(object sender, RoutedEventArgs e) { _settings.ConnectionMode = "wifi"; _manualDisconnectLatch = false; _lastError = ""; ValidationText.Text = ""; SaveCurrentSettings(); UpdateUiState(); }
     private void UsbRndisModeBtn_Click(object sender, RoutedEventArgs e) { _settings.ConnectionMode = "usb_rndis"; _manualDisconnectLatch = false; _lastError = ""; ValidationText.Text = ""; SaveCurrentSettings(); UpdateUiState(); }
     private void UsbModeBtn_Click(object sender, RoutedEventArgs e) { _settings.ConnectionMode = "usb"; _manualDisconnectLatch = false; _lastError = ""; ValidationText.Text = ""; SaveCurrentSettings(); UpdateUiState(); }
@@ -1891,7 +2235,7 @@ public partial class MainWindow : Window
             SparklineBorder.Visibility = Visibility.Collapsed;
             _forcedSmokeState = "IDLE";
 
-            // 4. Settings & Diagnostics screenshots (Dark & Light)
+            // 4. Settings, Simple Mode (TR), & Diagnostics screenshots (Dark & Light)
             ShowPage(1); PageHost.ScrollToHome(); await PumpAsync();
             Snapshot(this, "native-dark-en-settings.png");
             AdvancedToggle.IsChecked = true;
@@ -1903,6 +2247,18 @@ public partial class MainWindow : Window
             _settings.Theme = "light"; ApplyTheme(); PageHost.ScrollToHome(); await PumpAsync();
             Snapshot(this, "native-light-en-settings.png");
             _settings.Theme = "dark"; ApplyTheme(); PageHost.ScrollToHome();
+
+            // Capture calm Turkish Simple Mode screen
+            ValidationText.Text = "";
+            _settings.SimpleMode = true;
+            _settings.Language = "tr";
+            RefreshLanguageAndTheme();
+            ShowPage(0); await PumpAsync();
+            Assert(PresetCard.Visibility == Visibility.Collapsed && AdvancedSection.Visibility == Visibility.Collapsed, "Simple Mode did not hide advanced panels");
+            Snapshot(this, "native-dark-tr-simple.png");
+            _settings.SimpleMode = false;
+            _settings.Language = "en";
+            RefreshLanguageAndTheme();
 
             SessionHistoryStore.Clear(_historyPath);
             SessionHistoryStore.Record(_historyPath, new SessionHistoryEntry

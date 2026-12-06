@@ -21,7 +21,7 @@ $script:settings=@{
     mtu=1400
     bypassLan=$true
     blockQuic=$false
-    dataSaver=$true
+    dataSaver=$false
     bypassApps=''
     language=$(if([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'tr'){'tr'}else{'en'})
     minimizeToTray=$true
@@ -299,7 +299,7 @@ function Fingerprint($s){
     $m=if($s.mtu){[int]$s.mtu}else{1400}
     $lan=if($null -ne $s.bypassLan){[bool]$s.bypassLan}else{$true}
     $quic=if($null -ne $s.blockQuic){[bool]$s.blockQuic}else{$false}
-    $saver=if($null -ne $s.dataSaver){[bool]$s.dataSaver}else{$true}
+    $saver=if($null -ne $s.dataSaver){[bool]$s.dataSaver}else{$false}
     $apps=if($s.bypassApps){[string]$s.bypassApps}else{''}
     @($mode,$adb,$s.ssid,$s.phoneAddress,$s.port,$s.interfaceAlias,$s.ipv6,$dns,$doh,$m,$lan,$quic,$saver,$apps) -join '|'
 }

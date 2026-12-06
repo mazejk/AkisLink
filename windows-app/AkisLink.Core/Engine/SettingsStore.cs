@@ -83,6 +83,41 @@ public static class SettingsStore
         s.CustomDohUrl ??= "";
         s.BypassApps ??= "";
         s.AdbPath ??= "";
+        s.ActiveProfileName ??= "";
+    }
+
+    public static void ResetAppearanceDefaults(AppSettings s)
+    {
+        s.Theme = "system";
+        s.MinimizeToTray = true;
+        s.StartWithWindows = false;
+        s.AutoConnect = false;
+    }
+
+    public static void ResetNetworkDefaults(AppSettings s)
+    {
+        s.PhoneAddress = "192.168.49.1";
+        s.Port = 1080;
+        s.InterfaceAlias = "Auto";
+        s.DnsPreset = "cloudflare";
+        s.CustomDohUrl = "";
+        s.Mtu = 1400;
+        s.TunStack = "mixed";
+        s.DataSaver = false;
+        s.BlockAds = false;
+        s.BypassLan = true;
+        s.BlockQuic = false;
+        s.SplitTunnelMode = "exclude";
+        s.BypassApps = "";
+        s.AdbPath = "";
+        s.EnableIPv6 = false;
+    }
+
+    public static void ResetRoutingDefaults(AppSettings s)
+    {
+        s.RoutingMode = "tun";
+        s.SessionDataLimitGb = 0;
+        s.AutoDisconnectOnLimit = false;
     }
 
     public static bool IsValidSsid(string? ssid)

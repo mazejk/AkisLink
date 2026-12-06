@@ -25,6 +25,7 @@ internal static class Program
                 _singBoxPath = args[i + 1];
         }
         Run("SettingsStore validation and normalization", TestSettingsStore);
+        Run("ProfileStore named profiles & JSON export/import round-trip", TestProfileStore);
         Run("SingBoxConfigBuilder Wi-Fi + DataSaver + BypassApps + Custom Hostname DoH", TestSingBoxWifiConfig);
         Run("SingBoxConfigBuilder USB udp_over_tcp v2 + Custom IP DoH + IPv6 + QUIC", TestSingBoxUsbConfig);
         Run("SingBoxConfigBuilder SplitWire include-only mode + BlockAds + gVisor + NAT tuning", TestSingBoxSplitWireAndPerf);
@@ -126,6 +127,10 @@ internal static class Program
         Assert(SettingsStore.FormatBytes(0) == "0 B", "FormatBytes 0 failed");
         Assert(SettingsStore.FormatBytes(1048576).Contains("1") && SettingsStore.FormatBytes(1048576).EndsWith("MB"), "FormatBytes MB failed");
 
+        var defaults = SettingsStore.CreateDefaults();
+        Assert(!defaults.DataSaver, "DataSaver must default to false");
+        Assert(defaults.SimpleMode, "SimpleMode should default to true");
+
         string tmpPath = Path.Combine(Path.GetTempPath(), $"akislink-test-{Guid.NewGuid():N}.json");
         try
         {
@@ -134,10 +139,44 @@ internal static class Program
             var (reloaded, warn) = SettingsStore.Load(tmpPath);
             Assert(!warn, "Unexpected load warning");
             Assert(reloaded.Language == "tr" && reloaded.ConnectionMode == "usb" && reloaded.Mtu == 1360 && reloaded.BypassApps == "steam.exe", "Reload mismatch");
+
+            SettingsStore.ResetNetworkDefaults(reloaded);
+            Assert(!reloaded.DataSaver && reloaded.Mtu == 1400 && reloaded.DnsPreset == "cloudflare", "ResetNetworkDefaults failed");
         }
         finally
         {
             if (File.Exists(tmpPath)) File.Delete(tmpPath);
+        }
+    }
+
+    private static void TestProfileStore()
+    {
+        string profPath = Path.Combine(Path.GetTempPath(), $"akislink-prof-{Guid.NewGuid():N}.json");
+        string expPath = Path.Combine(Path.GetTempPath(), $"akislink-exp-{Guid.NewGuid():N}.json");
+        try
+        {
+            var s1 = new AppSettings { ConnectionMode = "usb_rndis", Mtu = 1380, BlockAds = true, SimpleMode = false };
+            var list = ProfileStore.SaveProfile(profPath, "Gaming USB", s1);
+            Assert(list.Count == 1 && list[0].Name == "Gaming USB", "Profile save failed");
+
+            var s2 = new AppSettings { ConnectionMode = "wifi", SplitTunnelMode = "include", BypassApps = "Discord.exe" };
+            list = ProfileStore.SaveProfile(profPath, "Dorm SplitWire", s2);
+            Assert(list.Count == 2, "Second profile save failed");
+
+            ProfileStore.ExportToFile(expPath, s1, list);
+            var imported = ProfileStore.ImportFromFile(expPath);
+            Assert(imported.Settings.ConnectionMode == "usb_rndis" && imported.Settings.Mtu == 1380 && imported.Profiles.Count == 2,
+                "Export/import bundle round-trip failed");
+
+            list = ProfileStore.DeleteProfile(profPath, "Gaming USB");
+            Assert(list.Count == 1 && list[0].Name == "Dorm SplitWire", "Profile delete failed");
+            ProfileStore.ClearAll(profPath);
+            Assert(ProfileStore.LoadAll(profPath).Count == 0, "ClearAll failed");
+        }
+        finally
+        {
+            if (File.Exists(profPath)) File.Delete(profPath);
+            if (File.Exists(expPath)) File.Delete(expPath);
         }
     }
 

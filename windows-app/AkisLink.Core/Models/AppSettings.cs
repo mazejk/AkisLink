@@ -44,7 +44,7 @@ public sealed class AppSettings
     public bool BlockQuic { get; set; } = false;
 
     [JsonPropertyName("dataSaver")]
-    public bool DataSaver { get; set; } = true;
+    public bool DataSaver { get; set; } = false;
 
     [JsonPropertyName("blockAds")]
     public bool BlockAds { get; set; } = false;
@@ -66,6 +66,15 @@ public sealed class AppSettings
 
     [JsonPropertyName("theme")]
     public string Theme { get; set; } = "system";
+
+    [JsonPropertyName("simpleMode")]
+    public bool SimpleMode { get; set; } = true;
+
+    [JsonPropertyName("setupCompleted")]
+    public bool SetupCompleted { get; set; } = false;
+
+    [JsonPropertyName("activeProfileName")]
+    public string ActiveProfileName { get; set; } = "";
 
     [JsonPropertyName("autoConnect")]
     public bool AutoConnect { get; set; } = false;
@@ -106,6 +115,9 @@ public sealed class AppSettings
         Language = Language,
         MinimizeToTray = MinimizeToTray,
         Theme = Theme,
+        SimpleMode = SimpleMode,
+        SetupCompleted = SetupCompleted,
+        ActiveProfileName = ActiveProfileName,
         AutoConnect = AutoConnect,
         StartWithWindows = StartWithWindows,
         SessionDataLimitGb = SessionDataLimitGb,
