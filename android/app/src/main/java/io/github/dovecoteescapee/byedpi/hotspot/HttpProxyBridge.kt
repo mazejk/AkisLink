@@ -85,6 +85,85 @@ object HttpProxyProtocol {
         return false
     }
 
+    fun isSetupPortalPath(target: String, listenHost: String, listenPort: Int): Boolean {
+        val t = target.trim()
+        if (t == "/" || t.equals("/index.html", ignoreCase = true)) return true
+        val prefix = "http://$listenHost:$listenPort"
+        if (t.startsWith(prefix, ignoreCase = true)) {
+            val suffix = t.substring(prefix.length)
+            return suffix.isEmpty() || suffix == "/" || suffix.equals("/index.html", ignoreCase = true)
+        }
+        return false
+    }
+
+    fun isAppleProfilePath(target: String, listenHost: String, listenPort: Int): Boolean {
+        val t = target.trim()
+        if (t.equals("/akislink.mobileconfig", ignoreCase = true)) return true
+        val prefix = "http://$listenHost:$listenPort"
+        if (t.startsWith(prefix, ignoreCase = true)) {
+            return t.substring(prefix.length).equals("/akislink.mobileconfig", ignoreCase = true)
+        }
+        return false
+    }
+
+    fun xmlEscape(raw: String): String = raw
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&apos;")
+
+    fun buildSetupHtml(httpHost: String, httpPort: Int, socksHost: String, socksPort: Int): String {
+        val pac = "http://$httpHost:$httpPort/proxy.pac"
+        val httpAddr = "$httpHost:$httpPort"
+        val socksAddr = "$socksHost:$socksPort"
+        return """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AkisLink Setup</title>
+<style>
+body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#101722;color:#edf4ff;margin:0;padding:24px;line-height:1.5}
+.wrap{max-width:600px;margin:0 auto}.card{background:#192333;border:1px solid #2a3b50;border-radius:14px;padding:18px;margin-bottom:14px}
+h1{margin:0 0 6px;font-size:24px;color:#31bde6}h2{margin:0 0 8px;font-size:17px}
+code{display:block;background:#111c2c;border:1px solid #2a3b50;border-radius:8px;padding:10px;margin:8px 0;font-size:14px;word-break:break-all}
+.btn{display:inline-block;background:#1277c7;color:#fff;text-decoration:none;padding:10px 16px;border-radius:9px;font-weight:600;margin-top:6px}
+.muted{color:#abc0d8;font-size:13px}
+</style></head><body><div class="wrap">
+<div class="card"><h1>AkisLink</h1><div class="muted">Zero-app internet sharing active on this phone.</div></div>
+<div class="card"><h2>Auto-Proxy (PAC) — iPhone, iPad, Mac, Windows</h2>
+<code>$pac</code>
+<a class="btn" href="/akislink.mobileconfig">Download iPhone / Mac Profile (.mobileconfig)</a>
+<div class="muted">Or paste the PAC URL above into Wi-Fi → Configure Proxy → Automatic.</div></div>
+<div class="card"><h2>Manual Proxy — PlayStation, Xbox, Nintendo Switch, Smart TV</h2>
+<div class="muted">HTTP / HTTPS Proxy</div><code>$httpAddr</code>
+<div class="muted">SOCKS5 Proxy (Full TCP + UDP)</div><code>$socksAddr</code></div>
+</div></body></html>"""
+    }
+
+    fun buildAppleMobileConfig(httpHost: String, httpPort: Int): String {
+        val pacUrl = xmlEscape("http://$httpHost:$httpPort/proxy.pac")
+        return """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>PayloadContent</key><array><dict>
+    <key>PayloadType</key><string>com.apple.proxy.http.global</string>
+    <key>PayloadVersion</key><integer>1</integer>
+    <key>PayloadIdentifier</key><string>app.akislink.proxy.global</string>
+    <key>PayloadUUID</key><string>7A4E5B88-8F34-4D62-9F5A-6C4E8A31B201</string>
+    <key>PayloadDisplayName</key><string>AkisLink Auto-Proxy</string>
+    <key>ProxyType</key><string>Auto</string>
+    <key>ProxyAutoConfigURLString</key><string>$pacUrl</string>
+    <key>ProxyCaptiveLoginAllowed</key><true/>
+  </dict></array>
+  <key>PayloadDisplayName</key><string>AkisLink Hotspot Proxy</string>
+  <key>PayloadIdentifier</key><string>app.akislink.profile</string>
+  <key>PayloadRemovalDisallowed</key><false/>
+  <key>PayloadType</key><string>Configuration</string>
+  <key>PayloadUUID</key><string>4C1A9D20-2E11-4F7A-9B3E-91D54C0B7E42</string>
+  <key>PayloadVersion</key><integer>1</integer>
+</dict></plist>
+"""
+    }
+
     fun buildPacScript(httpHost: String, httpPort: Int, socksHost: String, socksPort: Int): String =
         """function FindProxyForURL(url, host) {
   if (isPlainHostName(host) ||
@@ -146,6 +225,7 @@ class HttpProxyBridge(
     private fun handleClient(client: Socket) {
         try {
             client.tcpNoDelay = true
+            runCatching { client.receiveBufferSize = 262144; client.sendBufferSize = 262144 }
             client.soTimeout = 15000
             val input = client.getInputStream()
             val output = client.getOutputStream()
@@ -178,6 +258,35 @@ class HttpProxyBridge(
                 val bodyBytes = pac.toByteArray(Charsets.UTF_8)
                 val respHeaders = "HTTP/1.1 200 OK\r\n" +
                     "Content-Type: application/x-ns-proxy-autoconfig\r\n" +
+                    "Cache-Control: no-store\r\n" +
+                    "Content-Length: ${bodyBytes.size}\r\n" +
+                    "Connection: close\r\n\r\n"
+                output.write(respHeaders.toByteArray(Charsets.US_ASCII))
+                if (method == "GET") output.write(bodyBytes)
+                output.flush()
+                return
+            }
+
+            if ((method == "GET" || method == "HEAD") && HttpProxyProtocol.isSetupPortalPath(target, listenHost, listenPort)) {
+                val html = HttpProxyProtocol.buildSetupHtml(listenHost, listenPort, socksHost, socksPort)
+                val bodyBytes = html.toByteArray(Charsets.UTF_8)
+                val respHeaders = "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: text/html; charset=utf-8\r\n" +
+                    "Cache-Control: no-store\r\n" +
+                    "Content-Length: ${bodyBytes.size}\r\n" +
+                    "Connection: close\r\n\r\n"
+                output.write(respHeaders.toByteArray(Charsets.US_ASCII))
+                if (method == "GET") output.write(bodyBytes)
+                output.flush()
+                return
+            }
+
+            if ((method == "GET" || method == "HEAD") && HttpProxyProtocol.isAppleProfilePath(target, listenHost, listenPort)) {
+                val profile = HttpProxyProtocol.buildAppleMobileConfig(listenHost, listenPort)
+                val bodyBytes = profile.toByteArray(Charsets.UTF_8)
+                val respHeaders = "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: application/x-apple-aspen-config\r\n" +
+                    "Content-Disposition: attachment; filename=\"akislink.mobileconfig\"\r\n" +
                     "Cache-Control: no-store\r\n" +
                     "Content-Length: ${bodyBytes.size}\r\n" +
                     "Connection: close\r\n\r\n"
@@ -258,6 +367,7 @@ class HttpProxyBridge(
         val sock = Socket()
         try {
             sock.tcpNoDelay = true
+            runCatching { sock.receiveBufferSize = 262144; sock.sendBufferSize = 262144 }
             sock.soTimeout = 10000
             sock.connect(InetSocketAddress(socksHost, socksPort), 4000)
             val sIn = DataInputStream(sock.getInputStream())
@@ -341,13 +451,12 @@ class HttpProxyBridge(
     }
 
     private fun pump(src: InputStream, dst: OutputStream) {
-        val buf = ByteArray(32768)
+        val buf = ByteArray(65536)
         try {
             while (running.get()) {
                 val n = src.read(buf)
                 if (n <= 0) break
                 dst.write(buf, 0, n)
-                dst.flush()
             }
         } catch (_: IOException) {
         }

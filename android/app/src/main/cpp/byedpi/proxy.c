@@ -443,6 +443,9 @@ int udp_associate(struct poolhd *pool,
     if (splitwire_bind_mobile(ufd) < 0) {
         uniperror("bind cellular UDP"); close(ufd); return -1;
     }
+    int udp_buf = 524288;
+    (void)setsockopt(ufd, SOL_SOCKET, SO_RCVBUF, (char *)&udp_buf, sizeof(udp_buf));
+    (void)setsockopt(ufd, SOL_SOCKET, SO_SNDBUF, (char *)&udp_buf, sizeof(udp_buf));
 #endif
     if (params.baddr.sin6_family == AF_INET6) {
         int no = 0;
@@ -497,6 +500,11 @@ int udp_associate(struct poolhd *pool,
         del_event(pool, pair);
         return -1;
     }
+#ifdef SPLITWIRE_MOBILE
+    int client_udp_buf = 524288;
+    (void)setsockopt(cfd, SOL_SOCKET, SO_RCVBUF, (char *)&client_udp_buf, sizeof(client_udp_buf));
+    (void)setsockopt(cfd, SOL_SOCKET, SO_SNDBUF, (char *)&client_udp_buf, sizeof(client_udp_buf));
+#endif
     if (bind(cfd, &addr.sa, SA_SIZE(&addr)) < 0) {
         uniperror("bind");
         del_event(pool, pair);

@@ -16,6 +16,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -166,6 +167,47 @@ object UotCodec {
         out.write(payload, 0, length)
         return out.toByteArray()
     }
+
+    /**
+     * Zero-allocation frame encoder for hot UDP -> TCP loops. Writes directly into [dst]
+     * (which must be at least [length] + 21 bytes) and returns the total number of bytes written.
+     */
+    fun encodePacketFrameInto(
+        dst: ByteArray,
+        isConnect: Boolean,
+        sourceAddr: InetAddress?,
+        sourcePort: Int,
+        payload: ByteArray,
+        length: Int
+    ): Int {
+        var pos = 0
+        if (!isConnect) {
+            val addr = sourceAddr ?: throw IOException("Missing source address for unconnected UoT packet")
+            val ipBytes = addr.address
+            when (ipBytes.size) {
+                4 -> {
+                    dst[pos++] = UOT_ATYP_IPV4.toByte()
+                    System.arraycopy(ipBytes, 0, dst, pos, 4)
+                    pos += 4
+                }
+                16 -> {
+                    dst[pos++] = UOT_ATYP_IPV6.toByte()
+                    System.arraycopy(ipBytes, 0, dst, pos, 16)
+                    pos += 16
+                }
+                else -> throw IOException("Unexpected IP address length: ${ipBytes.size}")
+            }
+            dst[pos++] = ((sourcePort ushr 8) and 0xFF).toByte()
+            dst[pos++] = (sourcePort and 0xFF).toByte()
+        }
+        dst[pos++] = ((length ushr 8) and 0xFF).toByte()
+        dst[pos++] = (length and 0xFF).toByte()
+        if (length > 0) {
+            System.arraycopy(payload, 0, dst, pos, length)
+            pos += length
+        }
+        return pos
+    }
 }
 
 /**
@@ -185,10 +227,13 @@ class UotUsbRelay(
     private val running = AtomicBoolean(false)
     private val mobileNetwork = AtomicReference<Network?>(initialNetwork)
     private val executor: ExecutorService = Executors.newCachedThreadPool()
+    private data class CachedDns(val address: InetAddress, val expiresAtMs: Long)
+    private val dnsCache = ConcurrentHashMap<String, CachedDns>()
     @Volatile private var server: ServerSocket? = null
 
     fun updateMobileNetwork(network: Network?) {
         mobileNetwork.set(network)
+        dnsCache.clear()
     }
 
     fun start() {
@@ -221,6 +266,7 @@ class UotUsbRelay(
     private fun handleClient(client: Socket) {
         try {
             client.tcpNoDelay = true
+            runCatching { client.receiveBufferSize = 262144; client.sendBufferSize = 262144 }
             val rawIn = client.getInputStream()
             val rawOut = client.getOutputStream()
             val input = DataInputStream(rawIn)
@@ -303,6 +349,7 @@ class UotUsbRelay(
 
         val udp = DatagramSocket()
         try {
+            runCatching { udp.receiveBufferSize = 1048576; udp.sendBufferSize = 1048576 }
             if (!useDefaultRoute && net != null) {
                 net.bindSocket(udp)
             }
@@ -314,9 +361,10 @@ class UotUsbRelay(
             val writeLock = Any()
             val closed = AtomicBoolean(false)
 
-            // UDP -> TCP reader task
+            // Zero-allocation UDP -> TCP reader task
             val recvFuture = executor.submit {
                 val buf = ByteArray(65535)
+                val frameBuf = ByteArray(65560)
                 val packet = DatagramPacket(buf, buf.size)
                 try {
                     while (!closed.get() && running.get()) {
@@ -324,7 +372,8 @@ class UotUsbRelay(
                         udp.receive(packet)
                         val srcAddr = packet.address ?: fixedRemote?.address
                         val srcPort = if (packet.port > 0) packet.port else (fixedRemote?.port ?: 0)
-                        val frame = UotCodec.encodePacketFrame(
+                        val frameLen = UotCodec.encodePacketFrameInto(
+                            frameBuf,
                             request.isConnect,
                             normalizeIp(srcAddr),
                             srcPort,
@@ -332,8 +381,7 @@ class UotUsbRelay(
                             packet.length
                         )
                         synchronized(writeLock) {
-                            out.write(frame)
-                            out.flush()
+                            out.write(frameBuf, 0, frameLen)
                         }
                     }
                 } catch (_: IOException) {
@@ -376,6 +424,11 @@ class UotUsbRelay(
             return InetSocketAddress(InetAddress.getByAddress(raw), endpoint.port)
         }
         if (endpoint.host.isEmpty()) return null
+        val now = System.currentTimeMillis()
+        val cached = dnsCache[endpoint.host]
+        if (cached != null && cached.expiresAtMs > now) {
+            return InetSocketAddress(cached.address, endpoint.port)
+        }
         val resolved = if (useDefaultRoute || network == null) {
             if (!useDefaultRoute) return null
             runCatching { InetAddress.getAllByName(endpoint.host) }.getOrNull()
@@ -383,6 +436,8 @@ class UotUsbRelay(
             runCatching { network.getAllByName(endpoint.host) }.getOrNull()
         } ?: return null
         val chosen = resolved.firstOrNull { it is Inet4Address } ?: resolved.firstOrNull() ?: return null
+        if (dnsCache.size > 256) dnsCache.clear()
+        dnsCache[endpoint.host] = CachedDns(chosen, now + 60_000L)
         return InetSocketAddress(chosen, endpoint.port)
     }
 

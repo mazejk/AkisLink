@@ -192,9 +192,24 @@ class HotspotConfigTest {
 
         assertTrue(HttpProxyProtocol.isPacPath("/proxy.pac", "192.168.49.1", 8080))
         assertTrue(HttpProxyProtocol.isPacPath("http://192.168.49.1:8080/proxy.pac", "192.168.49.1", 8080))
+        assertTrue(HttpProxyProtocol.isSetupPortalPath("/", "192.168.49.1", 8080))
+        assertTrue(HttpProxyProtocol.isAppleProfilePath("/akislink.mobileconfig", "192.168.49.1", 8080))
         val pac = HttpProxyProtocol.buildPacScript("192.168.49.1", 8080, "192.168.49.1", 1080)
         assertTrue(pac.contains("PROXY 192.168.49.1:8080; SOCKS5 192.168.49.1:1080; DIRECT"))
         assertTrue(pac.contains("192.168.0.0"))
+        val html = HttpProxyProtocol.buildSetupHtml("192.168.49.1", 8080, "192.168.49.1", 1080)
+        assertTrue(html.contains("/akislink.mobileconfig") && html.contains("192.168.49.1:8080"))
+        val mobileCfg = HttpProxyProtocol.buildAppleMobileConfig("192.168.49.1", 8080)
+        assertTrue(mobileCfg.contains("com.apple.proxy.http.global") && mobileCfg.contains("http://192.168.49.1:8080/proxy.pac"))
+
+        // Verify zero-alloc UoT frame encoder matches allocating encoder byte-for-byte
+        val samplePayload = "discord-voice-rtp".toByteArray(Charsets.US_ASCII)
+        val addr = java.net.InetAddress.getByAddress(byteArrayOf(1, 1, 1, 1))
+        val allocFrame = UotCodec.encodePacketFrame(false, addr, 50000, samplePayload, samplePayload.size)
+        val fastBuf = ByteArray(128)
+        val fastLen = UotCodec.encodePacketFrameInto(fastBuf, false, addr, 50000, samplePayload, samplePayload.size)
+        assertEquals(allocFrame.size, fastLen)
+        assertArrayEquals(allocFrame, fastBuf.copyOfRange(0, fastLen))
     }
 
     @Test fun upstreamAndSafetyGuardsValidateProperly() {
