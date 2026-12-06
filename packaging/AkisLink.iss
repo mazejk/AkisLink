@@ -72,13 +72,46 @@ Filename: "{app}\AkisLink.exe"; Description: "{cm:LaunchProgram,AkisLink}"; Flag
 Filename: "{app}\AkisLink.Service.exe"; Parameters: "--uninstall-service"; Flags: runhidden waituntilterminated; RunOnceId: "AkisLinkUninstallService"
 
 [Code]
+procedure StopAkisLinkGracefully(const AppDir: String);
+var
+  ResultCode: Integer;
+  ServiceExe: String;
+begin
+  ServiceExe := AddBackslash(AppDir) + 'AkisLink.Service.exe';
+  if FileExists(ServiceExe) then
+  begin
+    { Gracefully stop AkisLinkService (waits for STOPPED) and ONLY AkisLink's own sing-box.exe }
+    Exec(ServiceExe, '--stop-all', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end
+  else
+  begin
+    Exec(ExpandConstant('{sys}\sc.exe'), 'stop AkisLinkService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Sleep(2000);
+  end;
+  { Ask AkisLink.exe to close cleanly first, then force-close only AkisLink processes if still locked }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM AkisLink.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(500);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM AkisLink.exe /IM AkisLink.Service.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(300);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
+  ServiceExe: String;
 begin
-  { Stop any running AkisLink service/engine cleanly before upgrading files }
-  Exec(ExpandConstant('{sys}\sc.exe'), 'stop AkisLinkService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM AkisLink.exe /IM AkisLink.Service.exe /IM sing-box.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(500);
+  StopAkisLinkGracefully(ExpandConstant('{app}'));
+  if not WizardIsTaskSelected('installservice') then
+  begin
+    ServiceExe := ExpandConstant('{app}\AkisLink.Service.exe');
+    if FileExists(ServiceExe) then
+      Exec(ServiceExe, '--uninstall-service', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
   Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  StopAkisLinkGracefully(ExpandConstant('{app}'));
+  Result := True;
 end;

@@ -28,7 +28,9 @@ public static class WindowsProxyManager
     private static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int dwBufferLength);
 
     public static string BuildProxyOverride(bool bypassLan) =>
-        bypassLan ? "<local>;10.*;192.168.*;172.16.*;169.254.*" : "<local>";
+        bypassLan
+            ? "<local>;127.*;10.*;192.168.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;169.254.*"
+            : "<local>";
 
     public static bool HasPendingBackup(string runtimeDir) =>
         File.Exists(Path.Combine(runtimeDir, BackupFileName));
@@ -92,7 +94,16 @@ public static class WindowsProxyManager
         if (!File.Exists(backupPath)) return false;
         try
         {
-            var backup = JsonSerializer.Deserialize<ProxyBackupState>(File.ReadAllText(backupPath)) ?? new ProxyBackupState();
+            ProxyBackupState backup;
+            try
+            {
+                backup = JsonSerializer.Deserialize<ProxyBackupState>(ProcessNative.ReadAllTextShared(backupPath)) ?? new ProxyBackupState { ProxyEnable = 0 };
+            }
+            catch (JsonException)
+            {
+                // Corrupt backup file: still disable the dead AkisLink proxy cleanly so internet is never permanently stuck.
+                backup = new ProxyBackupState { ProxyEnable = 0 };
+            }
             using var key = Registry.CurrentUser.CreateSubKey(InternetSettingsKey, writable: true);
             if (key != null)
             {
@@ -106,7 +117,7 @@ public static class WindowsProxyManager
                 RestoreStringOrDelete(key, "AutoConfigURL", backup.AutoConfigUrl);
             }
             NotifyWinInet();
-            File.Delete(backupPath);
+            try { File.Delete(backupPath); } catch { }
             return true;
         }
         catch

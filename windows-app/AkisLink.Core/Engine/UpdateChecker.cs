@@ -172,35 +172,54 @@ public static class UpdateChecker
         }
         string safeVer = new string(version.Where(c => char.IsLetterOrDigit(c) || c is '.' or '-').ToArray());
         string targetPath = Path.Combine(Path.GetTempPath(), $"AkisLink-{safeVer}-setup-x64.exe");
+        string tempPath = $"{targetPath}.{Guid.NewGuid():N}.part";
 
-        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
-        using var req = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
-        req.Headers.TryAddWithoutValidation("User-Agent", $"AkisLink/{version}");
-        using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
-
-        long? total = resp.Content.Headers.ContentLength;
-        await using var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        await using var dst = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true);
-        byte[] buf = new byte[65536];
-        long readTotal = 0;
-        int lastPct = -1;
-        while (true)
+        try
         {
-            int n = await src.ReadAsync(buf, ct).ConfigureAwait(false);
-            if (n <= 0) break;
-            await dst.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
-            readTotal += n;
-            if (total is > 0)
+            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+            using var req = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
+            req.Headers.TryAddWithoutValidation("User-Agent", $"AkisLink/{version}");
+            using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+
+            long? total = resp.Content.Headers.ContentLength;
+            await using (var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+            await using (var dst = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
             {
-                int pct = (int)Math.Min(100, (readTotal * 100L) / total.Value);
-                if (pct != lastPct)
+                byte[] buf = new byte[65536];
+                long readTotal = 0;
+                int lastPct = -1;
+                while (true)
                 {
-                    lastPct = pct;
-                    progress?.Report(pct);
+                    using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    idleCts.CancelAfter(TimeSpan.FromSeconds(30));
+                    int n = await src.ReadAsync(buf, idleCts.Token).ConfigureAwait(false);
+                    if (n <= 0) break;
+                    await dst.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
+                    readTotal += n;
+                    if (total is > 0)
+                    {
+                        int pct = (int)Math.Min(100, (readTotal * 100L) / total.Value);
+                        if (pct != lastPct)
+                        {
+                            lastPct = pct;
+                            progress?.Report(pct);
+                        }
+                    }
+                }
+                if (readTotal <= 0 || (total is > 0 && readTotal != total.Value))
+                {
+                    throw new IOException($"Incomplete installer download ({readTotal} of {total?.ToString() ?? "unknown"} bytes).");
                 }
             }
+
+            File.Move(tempPath, targetPath, overwrite: true);
+            return targetPath;
         }
-        return targetPath;
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            throw;
+        }
     }
 }

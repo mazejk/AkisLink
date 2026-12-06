@@ -8,24 +8,39 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $taskWorkspace = Split-Path $PSScriptRoot
-$meta = Get-Content -LiteralPath (Join-Path $taskWorkspace 'version.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$metaPath = Join-Path $taskWorkspace 'version.json'
+$meta = Get-Content -LiteralPath $metaPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if (-not $Version) { $Version = [string]$meta.version }
+$assemblyVersion = if ($meta.assemblyVersion) { [string]$meta.assemblyVersion } else { '3.0.0.0' }
 $singBoxVersion = [string]$meta.singBoxVersion
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $taskWorkspace ("releases/$Version") }
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+# Resolve to an absolute path so ZipFile and Inno Setup never write to divergent relative folders.
+$OutputDirectory = (Resolve-Path -LiteralPath $OutputDirectory).Path
+
+if ($BuildInstaller) { $RequireSingBox = $true }
 
 $stage = Join-Path $taskWorkspace (".tools/native-stage-$Version-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path (Join-Path $stage 'bin'), (Join-Path $stage 'licenses') -Force | Out-Null
 
 try {
     $scArg = if ($SelfContained) { 'true' } else { 'false' }
+    $verProps = @("-p:Version=$Version", "-p:AssemblyVersion=$assemblyVersion", "-p:FileVersion=$assemblyVersion")
+
     & dotnet publish (Join-Path $taskWorkspace 'windows-app/AkisLink.Desktop/AkisLink.Desktop.csproj') `
-        -c Release -r win-x64 --self-contained $scArg -o $stage --nologo
+        -c Release -r win-x64 --self-contained $scArg -o $stage --nologo @verProps
     if ($LASTEXITCODE -ne 0) { throw 'AkisLink.Desktop publish failed.' }
 
     & dotnet publish (Join-Path $taskWorkspace 'windows-app/AkisLink.Service/AkisLink.Service.csproj') `
-        -c Release -r win-x64 --self-contained $scArg -o $stage --nologo
+        -c Release -r win-x64 --self-contained $scArg -o $stage --nologo @verProps
     if ($LASTEXITCODE -ne 0) { throw 'AkisLink.Service publish failed.' }
+
+    # Ensure staged version.json always matches the requested -Version so in-app UpdateChecker never loops.
+    if ($Version -ne [string]$meta.version) {
+        $meta.version = $Version
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [IO.File]::WriteAllText((Join-Path $stage 'version.json'), ($meta | ConvertTo-Json -Depth 4), $utf8NoBom)
+    }
 
     $singBoxExe = Join-Path $taskWorkspace 'windows/bin/sing-box.exe'
     if (Test-Path -LiteralPath $singBoxExe) {

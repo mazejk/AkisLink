@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -10,9 +11,13 @@ namespace AkisLink.Service;
 
 public sealed class PipeServer : IDisposable
 {
+    private const int MaxRequestChars = 65536;
     private readonly string _pipeName;
     private readonly RoutingController _controller;
     private readonly CancellationTokenSource _cts = new();
+    private readonly ConcurrentDictionary<int, Task> _inFlight = new();
+    private int _clientIdSeq;
+    private volatile bool _stopping;
     private Task? _loop;
 
     public PipeServer(RoutingController controller, string pipeName = PipeClient.PipeName)
@@ -28,10 +33,16 @@ public sealed class PipeServer : IDisposable
 
     public async Task StopAsync()
     {
+        _stopping = true;
         _cts.Cancel();
         if (_loop != null)
         {
             try { await _loop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+        }
+        var pending = _inFlight.Values.ToArray();
+        if (pending.Length > 0)
+        {
+            try { await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false); } catch { }
         }
     }
 
@@ -73,7 +84,7 @@ public sealed class PipeServer : IDisposable
             }
             catch (UnauthorizedAccessException)
             {
-                // Non-elevated/sandboxed hosts fall back to strictly CurrentUserOnly pipe below.
+                // Non-elevated/sandboxed hosts fall back to the process token's default pipe ACL below.
             }
         }
         return new NamedPipeServerStream(
@@ -96,7 +107,13 @@ public sealed class PipeServer : IDisposable
                 await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
                 var connected = server;
                 server = null;
-                _ = Task.Run(() => HandleClientAsync(connected, ct), ct);
+                int id = Interlocked.Increment(ref _clientIdSeq);
+                var clientTask = Task.Run(async () =>
+                {
+                    try { await HandleClientAsync(connected, ct).ConfigureAwait(false); }
+                    finally { _inFlight.TryRemove(id, out _); }
+                }, CancellationToken.None);
+                _inFlight[id] = clientTask;
             }
             catch (OperationCanceledException)
             {
@@ -111,22 +128,40 @@ public sealed class PipeServer : IDisposable
         }
     }
 
+    private static async Task<string?> ReadBoundedLineAsync(StreamReader reader, int maxChars, CancellationToken ct)
+    {
+        var sb = new StringBuilder(256);
+        char[] buf = new char[1];
+        while (sb.Length < maxChars)
+        {
+            int n = await reader.ReadAsync(buf.AsMemory(), ct).ConfigureAwait(false);
+            if (n <= 0) return sb.Length > 0 ? sb.ToString() : null;
+            if (buf[0] == '\n') return sb.ToString().TrimEnd('\r');
+            sb.Append(buf[0]);
+        }
+        return null; // Reject oversized payload
+    }
+
     private async Task HandleClientAsync(NamedPipeServerStream stream, CancellationToken ct)
     {
         await using (stream)
         {
             try
             {
+                using var ioCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                ioCts.CancelAfter(TimeSpan.FromSeconds(5));
                 using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
                 using var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
 
-                string? line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                string? line = await ReadBoundedLineAsync(reader, MaxRequestChars, ioCts.Token).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(line)) return;
 
                 var cmd = JsonSerializer.Deserialize<PipeCommand>(line, SettingsStore.JsonOptions);
                 var reply = await ExecuteCommandAsync(cmd).ConfigureAwait(false);
                 string replyJson = JsonSerializer.Serialize(reply);
-                await writer.WriteLineAsync(replyJson.AsMemory(), ct).ConfigureAwait(false);
+                using var writeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                writeCts.CancelAfter(TimeSpan.FromSeconds(3));
+                await writer.WriteLineAsync(replyJson.AsMemory(), writeCts.Token).ConfigureAwait(false);
             }
             catch { }
         }
@@ -143,8 +178,9 @@ public sealed class PipeServer : IDisposable
                 case "status":
                     return new PipeReply { Ok = true, Status = _controller.CurrentStatus };
                 case "start":
+                    if (_stopping) return new PipeReply { Ok = false, Error = "SERVICE_STOPPING" };
                     if (cmd.Settings == null) return new PipeReply { Ok = false, Error = "SETTINGS_INVALID" };
-                    _controller.Start(cmd.Settings);
+                    await _controller.StartAsync(cmd.Settings).ConfigureAwait(false);
                     return new PipeReply { Ok = true, Status = _controller.CurrentStatus };
                 case "stop":
                     await _controller.StopAsync().ConfigureAwait(false);

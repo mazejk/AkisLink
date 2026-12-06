@@ -13,14 +13,18 @@ public static class PipeClient
     {
         try
         {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(Math.Max(100, timeoutMs));
+            var token = timeoutCts.Token;
+
             using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-            await client.ConnectAsync(timeoutMs, ct).ConfigureAwait(false);
+            await client.ConnectAsync(timeoutMs, token).ConfigureAwait(false);
             using var writer = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
             using var reader = new StreamReader(client, Encoding.UTF8, leaveOpen: true);
 
             string payload = JsonSerializer.Serialize(command);
-            await writer.WriteLineAsync(payload.AsMemory(), ct).ConfigureAwait(false);
-            string? line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+            await writer.WriteLineAsync(payload.AsMemory(), token).ConfigureAwait(false);
+            string? line = await reader.ReadLineAsync(token).ConfigureAwait(false);
             if (string.IsNullOrEmpty(line)) return null;
             return JsonSerializer.Deserialize<PipeReply>(line, SettingsStore.JsonOptions);
         }

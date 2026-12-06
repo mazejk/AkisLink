@@ -22,13 +22,30 @@ public static class ProcessNative
         try
         {
             File.WriteAllText(temporary, text, new UTF8Encoding(false));
-            if (File.Exists(path)) File.Replace(temporary, path, null);
-            else File.Move(temporary, path);
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    File.Move(temporary, path, overwrite: true);
+                    return;
+                }
+                catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && attempt < 4)
+                {
+                    Thread.Sleep(25 * (attempt + 1));
+                }
+            }
         }
         finally
         {
-            if (File.Exists(temporary)) File.Delete(temporary);
+            try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
         }
+    }
+
+    public static string ReadAllTextShared(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var sr = new StreamReader(fs, Encoding.UTF8);
+        return sr.ReadToEnd();
     }
 
     public static bool IsAdministrator()
@@ -279,8 +296,13 @@ public static class ProcessNative
             SetConsoleCtrlHandler(IgnoreCtrlHandler, true);
             try
             {
-                bool sent = GenerateConsoleCtrlEvent(CtrlBreakEvent, 0);
-                // Yield long enough for Windows to deliver CTRL_BREAK to both sing-box and our IgnoreCtrlHandler before unregistering.
+                // Target the child's specific process group ID (created via CreateNewProcessGroup)
+                // so CTRL_BREAK_EVENT is delivered to sing-box.exe rather than self-signaling the host service.
+                bool sent = GenerateConsoleCtrlEvent(CtrlBreakEvent, (uint)processId);
+                if (!sent)
+                {
+                    sent = GenerateConsoleCtrlEvent(CtrlBreakEvent, 0);
+                }
                 Thread.Sleep(150);
                 return sent;
             }

@@ -7,17 +7,33 @@ public static class StartupManager
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "AkisLink";
 
-    public static bool IsEnabled()
+    public static bool IsEnabled(string? expectedExePath = null)
     {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
-            return key?.GetValue(ValueName) is string v && !string.IsNullOrWhiteSpace(v);
+            if (key?.GetValue(ValueName) is not string v || string.IsNullOrWhiteSpace(v)) return false;
+            if (string.IsNullOrWhiteSpace(expectedExePath)) return true;
+            string registered = ExtractExePath(v);
+            if (string.IsNullOrWhiteSpace(registered)) return false;
+            return Path.GetFullPath(registered).Equals(Path.GetFullPath(expectedExePath.Trim().Trim('"')), StringComparison.OrdinalIgnoreCase);
         }
         catch
         {
             return false;
         }
+    }
+
+    private static string ExtractExePath(string rawCommand)
+    {
+        string trimmed = rawCommand.Trim();
+        if (trimmed.StartsWith('"'))
+        {
+            int end = trimmed.IndexOf('"', 1);
+            return end > 1 ? trimmed[1..end] : "";
+        }
+        int space = trimmed.IndexOf(' ');
+        return space > 0 ? trimmed[..space] : trimmed;
     }
 
     public static bool SetEnabled(bool enable, string exePath)

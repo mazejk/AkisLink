@@ -62,7 +62,7 @@ public static class ScmHost
         {
             if (control is ServiceControlStop or ServiceControlShutdown)
             {
-                ReportStatus(ServiceStopPending, 0, 5000);
+                ReportStatus(ServiceStopPending, 0, 15000);
                 _stopEvent.Set();
             }
             return 0;
@@ -82,7 +82,13 @@ public static class ScmHost
             }
             finally
             {
+                uint checkPoint = 1;
+                using var progressTimer = new Timer(_ =>
+                {
+                    ReportStatus(ServiceStopPending, 0, 15000, Interlocked.Increment(ref checkPoint));
+                }, null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
                 try { onStop().GetAwaiter().GetResult(); } catch { }
+                progressTimer.Change(Timeout.Infinite, Timeout.Infinite);
                 ReportStatus(ServiceStopped, 0, 0);
             }
         };
@@ -95,7 +101,7 @@ public static class ScmHost
         StartServiceCtrlDispatcherW(table);
     }
 
-    private static void ReportStatus(uint state, uint accepted, uint waitHint)
+    private static void ReportStatus(uint state, uint accepted, uint waitHint, uint checkPoint = 0)
     {
         if (_statusHandle == IntPtr.Zero) return;
         var status = new SERVICE_STATUS
@@ -105,7 +111,7 @@ public static class ScmHost
             dwControlsAccepted = accepted,
             dwWin32ExitCode = 0,
             dwServiceSpecificExitCode = 0,
-            dwCheckPoint = 0,
+            dwCheckPoint = checkPoint,
             dwWaitHint = waitHint
         };
         SetServiceStatus(_statusHandle, ref status);

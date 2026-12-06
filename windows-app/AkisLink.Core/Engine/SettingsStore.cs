@@ -17,7 +17,7 @@ public static class SettingsStore
         PropertyNameCaseInsensitive = true
     };
 
-    private static readonly Regex SafeProcessRegex = new(@"^[A-Za-z0-9._ -]{1,80}$", RegexOptions.Compiled);
+    private static readonly Regex SafeProcessRegex = new(@"^[\p{L}\p{N}._+()& -]{1,80}$", RegexOptions.Compiled);
     private static readonly Regex HasExtRegex = new(@"\.[A-Za-z0-9]{1,8}$", RegexOptions.Compiled);
     private static readonly Regex BadPathCharsRegex = new(@"[\\/:*?""<>|]", RegexOptions.Compiled);
 
@@ -116,8 +116,6 @@ public static class SettingsStore
     public static void ResetRoutingDefaults(AppSettings s)
     {
         s.RoutingMode = "tun";
-        s.SessionDataLimitGb = 0;
-        s.AutoDisconnectOnLimit = false;
     }
 
     public static bool IsValidSsid(string? ssid)

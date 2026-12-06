@@ -108,7 +108,11 @@ public static class NetworkDoctor
     {
         try
         {
-            var addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeoutMs);
+            var token = timeoutCts.Token;
+
+            var addresses = await Dns.GetHostAddressesAsync(host, token).ConfigureAwait(false);
             var targetIp = addresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork)
                            ?? addresses.FirstOrDefault();
             if (targetIp == null) return (false, -1, "DNS_FAILED");
@@ -118,10 +122,8 @@ public static class NetworkDoctor
             var ep = new IPEndPoint(targetIp, port);
 
             var sw = Stopwatch.StartNew();
-            await udp.SendAsync(req, ep, ct).ConfigureAwait(false);
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(timeoutMs);
-            var recv = await udp.ReceiveAsync(timeoutCts.Token).ConfigureAwait(false);
+            await udp.SendAsync(req, ep, token).ConfigureAwait(false);
+            var recv = await udp.ReceiveAsync(token).ConfigureAwait(false);
             sw.Stop();
 
             if (TryParseStunBindingResponse(recv.Buffer, txId, out string mapped))
@@ -144,17 +146,24 @@ public static class NetworkDoctor
     {
         var samples = new List<long>(3);
         string httpsDetail = "";
+        using var handler = new SocketsHttpHandler
+        {
+            UseProxy = !string.IsNullOrWhiteSpace(httpProxyHostPort),
+            Proxy = !string.IsNullOrWhiteSpace(httpProxyHostPort) ? new WebProxy($"http://{httpProxyHostPort}") : null,
+            ConnectTimeout = TimeSpan.FromSeconds(4)
+        };
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
+
+        // Warm up DNS + TLS once so cold handshake latency does not distort steady-state jitter across the 3 samples.
         try
         {
-            using var handler = new SocketsHttpHandler
-            {
-                UseProxy = !string.IsNullOrWhiteSpace(httpProxyHostPort),
-                Proxy = !string.IsNullOrWhiteSpace(httpProxyHostPort) ? new WebProxy($"http://{httpProxyHostPort}") : null,
-                ConnectTimeout = TimeSpan.FromSeconds(4)
-            };
-            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
+            using var warm = await http.GetAsync("https://www.gstatic.com/generate_204", ct).ConfigureAwait(false);
+        }
+        catch { }
 
-            for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 3; i++)
+        {
+            try
             {
                 var sw = Stopwatch.StartNew();
                 using var resp = await http.GetAsync("https://www.gstatic.com/generate_204", ct).ConfigureAwait(false);
@@ -168,10 +177,14 @@ public static class NetworkDoctor
                     httpsDetail = $"HTTP {(int)resp.StatusCode}";
                 }
             }
-        }
-        catch (Exception ex)
-        {
-            httpsDetail = ex.GetType().Name;
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                httpsDetail = ex.GetType().Name;
+            }
         }
 
         bool httpsOk = samples.Count > 0;

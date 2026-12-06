@@ -16,6 +16,9 @@ public sealed class SessionStatus
     [JsonPropertyName("enginePid")]
     public int EnginePid { get; set; }
 
+    [JsonPropertyName("workerPid")]
+    public int WorkerPid { get; set; }
+
     [JsonPropertyName("apiPort")]
     public int ApiPort { get; set; }
 

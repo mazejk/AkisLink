@@ -38,7 +38,14 @@ public static class SingBoxConfigBuilder
         return (port, secret);
     }
 
-    public static GeneratedSingBoxConfig Build(AppSettings settings, string resolvedWifiAdapter, int? fixedApiPort = null, string? fixedApiSecret = null, string? serverOverride = null, string tunInterfaceName = "AkisLinkHotspot")
+    public static GeneratedSingBoxConfig Build(
+        AppSettings settings,
+        string resolvedWifiAdapter,
+        int? fixedApiPort = null,
+        string? fixedApiSecret = null,
+        string? serverOverride = null,
+        string tunInterfaceName = "AkisLinkHotspot",
+        string? directInterface = null)
     {
         bool isUsbAdb = string.Equals(settings.ConnectionMode, "usb", StringComparison.OrdinalIgnoreCase);
         bool isUsbRndis = string.Equals(settings.ConnectionMode, "usb_rndis", StringComparison.OrdinalIgnoreCase);
@@ -56,7 +63,12 @@ public static class SingBoxConfigBuilder
             ? "USB"
             : (string.IsNullOrWhiteSpace(resolvedWifiAdapter) ? (isUsbRndis ? "Ethernet" : "Wi-Fi") : resolvedWifiAdapter);
         string[] appList = SettingsStore.ParseAndValidateBypassApps(settings.BypassApps);
-        bool includeOnly = string.Equals(settings.SplitTunnelMode, "include", StringComparison.OrdinalIgnoreCase) && appList.Length > 0;
+        bool wantInclude = string.Equals(settings.SplitTunnelMode, "include", StringComparison.OrdinalIgnoreCase);
+        if (wantInclude && appList.Length == 0)
+        {
+            throw new ArgumentException("SplitWire include mode requires at least one app in the app list.");
+        }
+        bool includeOnly = wantInclude && appList.Length > 0;
         var (apiPort, apiSecret) = fixedApiPort.HasValue && !string.IsNullOrEmpty(fixedApiSecret)
             ? (fixedApiPort.Value, fixedApiSecret)
             : AllocateLoopbackApiCredentials();
@@ -68,8 +80,14 @@ public static class SingBoxConfigBuilder
         if (settings.BypassLan)
         {
             excludeAddresses.Add("10.0.0.0/8");
+            excludeAddresses.Add("172.16.0.0/12");
             excludeAddresses.Add("192.168.0.0/16");
             excludeAddresses.Add("169.254.0.0/16");
+            if (settings.EnableIPv6)
+            {
+                excludeAddresses.Add("fe80::/10");
+                excludeAddresses.Add("fc00::/7");
+            }
         }
 
         var phoneOutbound = new Dictionary<string, object>
@@ -96,46 +114,96 @@ public static class SingBoxConfigBuilder
         var outbounds = new List<object> { phoneOutbound };
         if (appList.Length > 0)
         {
-            outbounds.Add(new Dictionary<string, object> { ["type"] = "direct", ["tag"] = "direct" });
+            var directOutbound = new Dictionary<string, object> { ["type"] = "direct", ["tag"] = "direct" };
+            if (!string.IsNullOrWhiteSpace(directInterface) &&
+                !string.Equals(directInterface, effectiveInterface, StringComparison.OrdinalIgnoreCase))
+            {
+                directOutbound["bind_interface"] = directInterface.Trim();
+            }
+            outbounds.Add(directOutbound);
         }
 
         var rules = new List<object>
         {
-            new Dictionary<string, object> { ["action"] = "sniff" },
-            new Dictionary<string, object> { ["protocol"] = "dns", ["action"] = "hijack-dns" }
+            new Dictionary<string, object> { ["action"] = "sniff" }
         };
-        if (settings.BlockQuic)
+
+        if (includeOnly)
         {
-            rules.Add(new Dictionary<string, object> { ["protocol"] = "quic", ["action"] = "reject" });
-        }
-        if (settings.BlockAds)
-        {
-            rules.Add(new Dictionary<string, object>
-            {
-                ["domain_suffix"] = AdTelemetryDomainSuffixes,
-                ["action"] = "reject"
-            });
-        }
-        if (settings.DataSaver && !includeOnly)
-        {
-            rules.Add(new Dictionary<string, object>
-            {
-                ["process_name"] = DataSaverProcesses,
-                ["action"] = "reject"
-            });
-        }
-        if (appList.Length > 0)
-        {
+            // Scope DNS hijack, QUIC blocking, and Ad blocking strictly to included SplitWire apps
+            // so non-included apps keep local/campus DNS and normal Wi-Fi/Ethernet behavior untouched.
             rules.Add(new Dictionary<string, object>
             {
                 ["process_name"] = appList,
-                ["outbound"] = includeOnly ? "phone" : "direct"
+                ["protocol"] = "dns",
+                ["action"] = "hijack-dns"
             });
+            if (settings.BlockQuic)
+            {
+                rules.Add(new Dictionary<string, object>
+                {
+                    ["process_name"] = appList,
+                    ["protocol"] = "quic",
+                    ["action"] = "reject"
+                });
+            }
+            if (settings.BlockAds)
+            {
+                rules.Add(new Dictionary<string, object>
+                {
+                    ["process_name"] = appList,
+                    ["domain_suffix"] = AdTelemetryDomainSuffixes,
+                    ["action"] = "reject"
+                });
+            }
+            rules.Add(new Dictionary<string, object>
+            {
+                ["process_name"] = appList,
+                ["outbound"] = "phone"
+            });
+        }
+        else
+        {
+            // In Exclude mode, route explicitly excluded apps to direct FIRST so DataSaver/BlockQuic/BlockAds never block them.
+            if (appList.Length > 0)
+            {
+                rules.Add(new Dictionary<string, object>
+                {
+                    ["process_name"] = appList,
+                    ["outbound"] = "direct"
+                });
+            }
+            rules.Add(new Dictionary<string, object> { ["protocol"] = "dns", ["action"] = "hijack-dns" });
+            if (settings.BlockQuic)
+            {
+                rules.Add(new Dictionary<string, object> { ["protocol"] = "quic", ["action"] = "reject" });
+            }
+            if (settings.BlockAds)
+            {
+                rules.Add(new Dictionary<string, object>
+                {
+                    ["domain_suffix"] = AdTelemetryDomainSuffixes,
+                    ["action"] = "reject"
+                });
+            }
+            if (settings.DataSaver)
+            {
+                rules.Add(new Dictionary<string, object>
+                {
+                    ["process_name"] = DataSaverProcesses,
+                    ["action"] = "reject"
+                });
+            }
         }
 
         string stack = settings.TunStack is "gvisor" or "system" ? settings.TunStack : "mixed";
-
         string safeTunName = string.IsNullOrWhiteSpace(tunInterfaceName) ? "AkisLinkHotspot" : tunInterfaceName.Trim();
+
+        // Use RFC 2544 benchmark space (198.18.0.1/30) so TUN never collides with 172.16.0.0/12 (Docker/WSL2/LAN),
+        // and only bind an IPv6 TUN address when IPv6 routing is explicitly enabled.
+        string[] tunAddresses = settings.EnableIPv6
+            ? ["198.18.0.1/30", "fdfe:dcba:9876::1/126"]
+            : ["198.18.0.1/30"];
 
         var config = new Dictionary<string, object>
         {
@@ -153,7 +221,7 @@ public static class SingBoxConfigBuilder
                     ["type"] = "tun",
                     ["tag"] = "pc",
                     ["interface_name"] = safeTunName,
-                    ["address"] = new[] { "172.28.239.1/30", "fdfe:dcba:9876::1/126" },
+                    ["address"] = tunAddresses,
                     ["mtu"] = settings.Mtu,
                     ["auto_route"] = true,
                     ["strict_route"] = true,
@@ -210,14 +278,15 @@ public static class SingBoxConfigBuilder
             case "custom":
                 if (!Uri.TryCreate(customUrl?.Trim(), UriKind.Absolute, out var uri)
                     || !uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)
-                    || string.IsNullOrWhiteSpace(uri.Host))
+                    || string.IsNullOrWhiteSpace(uri.DnsSafeHost))
                 {
                     throw new ArgumentException("Custom DoH URL must be a valid https:// address.");
                 }
+                string safeHost = uri.DnsSafeHost;
                 string path = string.IsNullOrWhiteSpace(uri.AbsolutePath) || uri.AbsolutePath == "/" ? "/dns-query" : uri.AbsolutePath;
                 int port = uri.IsDefaultPort ? 443 : uri.Port;
-                bool isIp = IPAddress.TryParse(uri.Host, out _);
-                var primary = MakeDoh(uri.Host, port, path, isIp ? null : uri.Host);
+                bool isIp = IPAddress.TryParse(safeHost, out _);
+                var primary = MakeDoh(safeHost, port, path, isIp ? null : safeHost);
                 if (isIp) return [primary];
 
                 primary["domain_resolver"] = "bootstrap-dns";

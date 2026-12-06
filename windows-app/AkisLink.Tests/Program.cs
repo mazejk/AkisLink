@@ -38,6 +38,7 @@ internal static class Program
         await RunAsync("WindowsProxyManager override builder and live PAC probe", TestWindowsProxyManagerAsync);
         await RunAsync("TelemetryClient loopback HTTP + Bearer auth", TestTelemetryLoopbackAsync);
         await RunAsync("Named Pipe RPC round-trip (PipeServer <-> PipeClient)", TestNamedPipeRpcAsync);
+        await RunAsync("Named Pipe read timeout & oversized frame guard", TestPipeTimeoutsAndLimitsAsync);
         await RunAsync("ProcessNative graceful sing-box CTRL_BREAK shutdown (zero orphan)", TestGracefulSingBoxShutdownAsync);
 
         Console.WriteLine($"RESULT: {_passed} passed, {_failed} failed");
@@ -120,10 +121,18 @@ internal static class Program
 
         string[] apps = SettingsStore.ParseAndValidateBypassApps("steam, OneDrive.exe; STEAM.exe");
         Assert(apps.Length == 2 && apps[0] == "steam.exe" && apps[1] == "OneDrive.exe", $"Unexpected parsed apps: {string.Join(",", apps)}");
+        string[] specialApps = SettingsStore.ParseAndValidateBypassApps("notepad++.exe, App (x64).exe, A&B.exe");
+        Assert(specialApps.Length == 3 && specialApps[0] == "notepad++.exe" && specialApps[1] == "App (x64).exe" && specialApps[2] == "A&B.exe",
+            $"Valid Windows process chars rejected: {string.Join(",", specialApps)}");
 
         bool threw = false;
         try { SettingsStore.ParseAndValidateBypassApps(@"..\evil.exe"); } catch (ArgumentException) { threw = true; }
         Assert(threw, "Path traversal app was not rejected");
+
+        var routingResetTest = new AppSettings { RoutingMode = "proxy", SessionDataLimitGb = 5, AutoDisconnectOnLimit = true };
+        SettingsStore.ResetRoutingDefaults(routingResetTest);
+        Assert(routingResetTest.RoutingMode == "tun" && routingResetTest.SessionDataLimitGb == 5 && routingResetTest.AutoDisconnectOnLimit,
+            "ResetRoutingDefaults should not wipe data limit settings");
 
         Assert(SettingsStore.FormatBytes(0) == "0 B", "FormatBytes 0 failed");
         Assert(SettingsStore.FormatBytes(1048576).Contains("1") && SettingsStore.FormatBytes(1048576).EndsWith("MB"), "FormatBytes MB failed");
@@ -207,13 +216,21 @@ internal static class Program
         Assert(dnsServers[0].GetProperty("domain_resolver").GetString() == "bootstrap-dns", "Missing domain_resolver");
         Assert(dnsServers[0].GetProperty("tls").GetProperty("server_name").GetString() == "dns.google", "Missing SNI");
 
+        var tun = root.GetProperty("inbounds")[0];
+        var tunAddrs = tun.GetProperty("address");
+        Assert(tunAddrs.GetArrayLength() == 1 && tunAddrs[0].GetString() == "198.18.0.1/30",
+            "IPv4-only TUN should use 198.18.0.1/30 and omit IPv6 address");
+        var excludedCidrs = tun.GetProperty("route_exclude_address").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert(excludedCidrs.Contains("172.16.0.0/12"), "BypassLan must exclude full 172.16.0.0/12 (Docker/WSL2)");
+
         var outbounds = root.GetProperty("outbounds");
         Assert(outbounds.GetArrayLength() == 2, "BypassApps should add direct outbound");
         Assert(outbounds[0].GetProperty("bind_interface").GetString() == "Wi-Fi 2", "Wi-Fi outbound should bind resolved adapter");
         Assert(!outbounds[0].TryGetProperty("udp_over_tcp", out _), "Wi-Fi outbound should not enable udp_over_tcp");
 
         var rules = root.GetProperty("route").GetProperty("rules");
-        Assert(rules.GetArrayLength() == 4, $"Expected 4 route rules (sniff, dns, dataSaver, bypassApps), got {rules.GetArrayLength()}");
+        Assert(rules.GetArrayLength() == 4, $"Expected 4 route rules (sniff, bypassApps, dns, dataSaver), got {rules.GetArrayLength()}");
+        Assert(rules[1].GetProperty("outbound").GetString() == "direct", "Excluded apps must route direct BEFORE dns/DataSaver/BlockAds rules");
 
         var clashApi = root.GetProperty("experimental").GetProperty("clash_api");
         Assert(clashApi.GetProperty("external_controller").GetString() == "127.0.0.1:19999", "Unexpected clash_api controller");
@@ -246,6 +263,12 @@ internal static class Program
         Assert(dnsServers.GetArrayLength() == 1, "IP custom DoH should not need bootstrap DNS");
         Assert(!dnsServers[0].GetProperty("tls").TryGetProperty("server_name", out _), "IP literal DoH should omit TLS SNI (RFC 6066)");
 
+        var tun = root.GetProperty("inbounds")[0];
+        var tunAddrs = tun.GetProperty("address");
+        Assert(tunAddrs.GetArrayLength() == 2 && tunAddrs[1].GetString() == "fdfe:dcba:9876::1/126", "IPv6 TUN address missing when EnableIPv6=true");
+        var excludedCidrs = tun.GetProperty("route_exclude_address").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert(excludedCidrs.Contains("fe80::/10") && excludedCidrs.Contains("fc00::/7"), "IPv6 BypassLan CIDRs missing");
+
         var phoneOut = root.GetProperty("outbounds")[0];
         Assert(phoneOut.GetProperty("server").GetString() == "127.0.0.1", "USB mode must target 127.0.0.1");
         Assert(!phoneOut.TryGetProperty("bind_interface", out _), "USB mode must not bind Wi-Fi interface");
@@ -272,7 +295,19 @@ internal static class Program
             BypassApps = SingBoxConfigBuilder.DiscordPresetApps
         };
 
-        var built = SingBoxConfigBuilder.Build(settings, "Wi-Fi", fixedApiPort: 17777, fixedApiSecret: "sec123");
+        // Empty BypassApps in include-only mode must fail loudly instead of silently leaking all traffic direct.
+        bool emptyIncludeThrew = false;
+        try
+        {
+            SingBoxConfigBuilder.Build(new AppSettings { SplitTunnelMode = "include", BypassApps = "" }, "Wi-Fi");
+        }
+        catch (ArgumentException)
+        {
+            emptyIncludeThrew = true;
+        }
+        Assert(emptyIncludeThrew, "Empty BypassApps in include-only split tunnel must throw");
+
+        var built = SingBoxConfigBuilder.Build(settings, "Wi-Fi", fixedApiPort: 17777, fixedApiSecret: "sec123", directInterface: "Ethernet");
         VerifyWithSingBox(built.Json, "splitwire-include-blockads");
         using var doc = JsonDocument.Parse(built.Json);
         var root = doc.RootElement;
@@ -281,6 +316,11 @@ internal static class Program
         var dns = root.GetProperty("dns");
         Assert(!dns.TryGetProperty("independent_cache", out _), "independent_cache is deprecated in sing-box 1.14+ and must be omitted");
         Assert(dns.GetProperty("servers")[0].GetProperty("server").GetString() == "94.140.14.14", "BlockAds should auto-select AdGuard DNS");
+
+        // Dual-network direct outbound should bind non-phone PC interface when provided.
+        var directOut = root.GetProperty("outbounds")[1];
+        Assert(directOut.GetProperty("tag").GetString() == "direct" && directOut.GetProperty("bind_interface").GetString() == "Ethernet",
+            "SplitWire direct outbound should bind non-phone PC interface");
 
         // Verify ProcessNative.IsProcessAlive works via PROCESS_QUERY_LIMITED_INFORMATION
         Assert(ProcessNative.IsProcessAlive(Environment.ProcessId), "Current process should report alive");
@@ -291,14 +331,29 @@ internal static class Program
         Assert(tun.GetProperty("endpoint_independent_nat").GetBoolean(), "endpoint_independent_nat must be true for gaming/voice");
         Assert(tun.GetProperty("udp_timeout").GetString() == "3m", "udp_timeout mismatch");
 
-        // SplitWire include-only assertions: default route = direct, ONLY Discord apps -> phone!
+        // SplitWire include-only assertions: default route = direct, hijack-dns & BlockAds scoped to process_name!
         var route = root.GetProperty("route");
         Assert(route.GetProperty("final").GetString() == "direct", "Include-only mode must route default traffic direct");
         var rules = route.GetProperty("rules");
-        // sniff, dns, blockAds, discord->phone
+        // sniff, scoped hijack-dns, scoped blockAds, discord->phone
         Assert(rules.GetArrayLength() == 4, $"Expected 4 rules in include-only+blockAds mode, got {rules.GetArrayLength()}");
-        Assert(rules[2].TryGetProperty("domain_suffix", out _), "BlockAds domain_suffix rule missing");
+        Assert(rules[1].TryGetProperty("process_name", out _), "Include-only hijack-dns must be scoped to included apps");
+        Assert(rules[2].TryGetProperty("domain_suffix", out _) && rules[2].TryGetProperty("process_name", out _),
+            "Include-only BlockAds rule must be scoped to included apps");
         Assert(rules[3].GetProperty("outbound").GetString() == "phone", "Included apps must route to phone outbound");
+
+        // Verify IPv6 literal custom DoH strips brackets via DnsSafeHost and passes sing-box check.
+        var ipv6DohBuilt = SingBoxConfigBuilder.Build(new AppSettings
+        {
+            ConnectionMode = "usb",
+            DnsPreset = "custom",
+            CustomDohUrl = "https://[2606:4700:4700::1111]/dns-query",
+            EnableIPv6 = true
+        }, "Wi-Fi", fixedApiPort: 17778, fixedApiSecret: "sec456");
+        VerifyWithSingBox(ipv6DohBuilt.Json, "ipv6-custom-doh");
+        using var ipv6Doc = JsonDocument.Parse(ipv6DohBuilt.Json);
+        Assert(ipv6Doc.RootElement.GetProperty("dns").GetProperty("servers")[0].GetProperty("server").GetString() == "2606:4700:4700::1111",
+            "IPv6 literal custom DoH server must omit square brackets");
     }
 
     private static void TestUsbRndisMode()
@@ -309,6 +364,11 @@ internal static class Program
         Assert(!UsbNetworkNative.IsLikelyUsbTetherDescription("Intel(R) Wi-Fi 6E AX211 160MHz", "Wi-Fi"), "Should exclude Wi-Fi");
         Assert(!UsbNetworkNative.IsLikelyUsbTetherDescription("Wintun Userspace Tunnel", "AkisLinkHotspot"), "Should exclude AkisLink TUN");
         Assert(!UsbNetworkNative.IsLikelyUsbTetherDescription("Hyper-V Virtual Ethernet Adapter", "vEthernet"), "Should exclude Hyper-V");
+        Assert(UsbNetworkNative.IsUsableIpv4(IPAddress.Parse("192.168.42.129")), "Normal RFC1918 IP should be usable");
+        Assert(!UsbNetworkNative.IsUsableIpv4(IPAddress.Parse("169.254.10.20")), "APIPA 169.254.x.x must be rejected");
+        Assert(!UsbNetworkNative.IsUsableIpv4(IPAddress.Any), "0.0.0.0 must be rejected");
+        Assert(!UsbNetworkNative.IsUsableIpv4(IPAddress.Loopback), "127.0.0.1 must be rejected");
+        _ = UsbNetworkNative.FindCandidateUsbRndisAdapters();
 
         var settings = new AppSettings
         {
@@ -462,7 +522,10 @@ internal static class Program
 
     private static async Task TestWindowsProxyManagerAsync()
     {
-        Assert(WindowsProxyManager.BuildProxyOverride(true).Contains("192.168.*"), "Bypass LAN override missing 192.168.*");
+        string bypassOverride = WindowsProxyManager.BuildProxyOverride(true);
+        Assert(bypassOverride.Contains("192.168.*"), "Bypass LAN override missing 192.168.*");
+        Assert(bypassOverride.Contains("127.*"), "Bypass LAN override missing 127.*");
+        Assert(bypassOverride.Contains("172.16.*") && bypassOverride.Contains("172.31.*"), "Bypass LAN override missing full 172.16-31.* range");
         Assert(WindowsProxyManager.BuildProxyOverride(false) == "<local>", "Non-LAN override should be <local>");
 
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -538,6 +601,49 @@ internal static class Program
 
             var stop = await PipeClient.SendAsync(new PipeCommand { Action = "stop" }, testPipe, timeoutMs: 2000);
             Assert(stop is { Ok: true, Status.Phase: "STOPPED" }, "Pipe stop failed");
+        }
+        finally
+        {
+            await server.StopAsync();
+            try { Directory.Delete(tmpRuntime, true); } catch { }
+        }
+    }
+
+    private static async Task TestPipeTimeoutsAndLimitsAsync()
+    {
+        // 1. Stalled pipe server: PipeClient must honor timeoutMs across ReadLineAsync too.
+        string stalledPipe = $@"LOCAL\AkisLinkStallPipe_{Guid.NewGuid():N}";
+        using var stallServer = new System.IO.Pipes.NamedPipeServerStream(
+            stalledPipe, System.IO.Pipes.PipeDirection.InOut, 1,
+            System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous);
+        using var stallCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var acceptTask = stallServer.WaitForConnectionAsync(stallCts.Token);
+
+        var sw = Stopwatch.StartNew();
+        var stalledReply = await PipeClient.SendAsync(new PipeCommand { Action = "ping" }, stalledPipe, timeoutMs: 300);
+        sw.Stop();
+        Assert(stalledReply == null, "Stalled pipe should return null on timeout");
+        Assert(sw.ElapsedMilliseconds < 2000, $"PipeClient read timeout took too long: {sw.ElapsedMilliseconds} ms");
+        stallCts.Cancel();
+        try { await acceptTask; } catch { }
+
+        // 2. Oversized (>64 KB) line sent to PipeServer: must drop oversized request safely and stay healthy.
+        string guardPipe = $@"LOCAL\AkisLinkGuardPipe_{Guid.NewGuid():N}";
+        string tmpRuntime = Path.Combine(Path.GetTempPath(), $"akislink-guard-{Guid.NewGuid():N}");
+        using var controller = new RoutingController(AppContext.BaseDirectory, tmpRuntime);
+        using var server = new PipeServer(controller, guardPipe);
+        server.Start();
+        try
+        {
+            await Task.Delay(120);
+            using (var rawClient = new System.IO.Pipes.NamedPipeClientStream(".", guardPipe, System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous))
+            {
+                await rawClient.ConnectAsync(2000);
+                byte[] hugePayload = Encoding.UTF8.GetBytes(new string('A', 70 * 1024) + "\n");
+                try { await rawClient.WriteAsync(hugePayload); await rawClient.FlushAsync(); } catch { }
+            }
+            var pingAfter = await PipeClient.SendAsync(new PipeCommand { Action = "ping" }, guardPipe, timeoutMs: 2000);
+            Assert(pingAfter is { Ok: true, Status.Phase: "STOPPED" }, "PipeServer failed to recover after oversized request");
         }
         finally
         {

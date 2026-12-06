@@ -13,6 +13,7 @@ public sealed class RoutingController : IDisposable
     private readonly string _baseDirectory;
     private readonly string _runtimeDirectory;
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private CancellationTokenSource? _sessionCts;
     private Task? _sessionTask;
     private Process? _singBox;
@@ -53,56 +54,89 @@ public sealed class RoutingController : IDisposable
         return candidates.FirstOrDefault(File.Exists);
     }
 
-    public void Start(AppSettings settings)
+    public async Task StartAsync(AppSettings settings)
     {
-        lock (_gate)
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
+        try
         {
-            if (_sessionTask != null && !_sessionTask.IsCompleted)
+            CancellationTokenSource? oldCts;
+            lock (_gate)
             {
-                throw new InvalidOperationException("CLIENT_ALREADY_RUNNING");
+                if (_sessionTask != null && !_sessionTask.IsCompleted)
+                {
+                    throw new InvalidOperationException("CLIENT_ALREADY_RUNNING");
+                }
+                oldCts = _sessionCts;
+                var cloned = settings.Clone();
+                SettingsStore.Normalize(cloned);
+                _sessionCts = new CancellationTokenSource();
+                var ct = _sessionCts.Token;
+                UpdateStatus("STARTING", "", 0, 0, "", "", cloned.ConnectionFingerprint());
+                _sessionTask = Task.Run(() => RunSessionAsync(cloned, ct), CancellationToken.None);
             }
-            var cloned = settings.Clone();
-            SettingsStore.Normalize(cloned);
-            _sessionCts = new CancellationTokenSource();
-            var ct = _sessionCts.Token;
-            UpdateStatus("STARTING", "", 0, 0, "", "", cloned.ConnectionFingerprint());
-            _sessionTask = Task.Run(() => RunSessionAsync(cloned, ct), ct);
+            try { oldCts?.Dispose(); } catch { }
         }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+    }
+
+    public void Start(AppSettings settings) => StartAsync(settings).GetAwaiter().GetResult();
+
+    public Task WaitForSessionExitAsync()
+    {
+        Task? task;
+        lock (_gate) task = _sessionTask;
+        return task ?? Task.CompletedTask;
     }
 
     public async Task StopAsync()
     {
-        CancellationTokenSource? cts;
-        Task? task;
-        int trackedPid;
-        lock (_gate)
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
+        try
         {
-            cts = _sessionCts;
-            task = _sessionTask;
-            trackedPid = _singBoxPid;
+            CancellationTokenSource? cts;
+            Task? task;
+            int trackedPid;
+            lock (_gate)
+            {
+                cts = _sessionCts;
+                task = _sessionTask;
+                trackedPid = _singBoxPid;
+            }
+            // Cancel the monitoring loop; RunSessionAsync's finally block performs graceful sing-box teardown.
+            try { cts?.Cancel(); } catch { }
+            if (task != null)
+            {
+                try { await task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false); } catch { }
+            }
+            // Belt-and-suspenders: guarantee neither the tracked PID nor any orphaned AkisLink sing-box.exe remains alive.
+            if (trackedPid > 0 && ProcessNative.IsProcessAlive(trackedPid, "sing-box"))
+            {
+                await ProcessNative.TerminateGracefullyAsync(trackedPid, 3000).ConfigureAwait(false);
+            }
+            await CleanupAllOwnedEnginesAsync().ConfigureAwait(false);
+            lock (_gate)
+            {
+                _singBox = null;
+                _singBoxPid = 0;
+            }
+            UpdateStatus("STOPPED", "", 0, 0, "", "", "");
         }
-        // Cancel the monitoring loop; RunSessionAsync's finally block performs graceful sing-box teardown.
-        try { cts?.Cancel(); } catch { }
-        if (task != null)
+        finally
         {
-            try { await task.WaitAsync(TimeSpan.FromSeconds(7)).ConfigureAwait(false); } catch { }
+            _lifecycleLock.Release();
         }
-        // Belt-and-suspenders: guarantee neither the tracked PID nor any orphaned AkisLink sing-box.exe remains alive.
-        if (trackedPid > 0 && ProcessNative.IsProcessAlive(trackedPid, "sing-box"))
-        {
-            await ProcessNative.TerminateGracefullyAsync(trackedPid, 3000).ConfigureAwait(false);
-        }
+    }
+
+    public async Task CleanupAllOwnedEnginesAsync()
+    {
         string? singBoxPath = FindSingBoxPath();
         if (singBoxPath != null)
         {
             await CleanupOrphanedSingBoxAsync(singBoxPath, CancellationToken.None).ConfigureAwait(false);
         }
-        lock (_gate)
-        {
-            _singBox = null;
-            _singBoxPid = 0;
-        }
-        UpdateStatus("STOPPED", "", 0, 0, "", "", "");
     }
 
     private async Task RunSessionAsync(AppSettings settings, CancellationToken ct)
@@ -159,23 +193,52 @@ public sealed class RoutingController : IDisposable
                     return;
                 }
                 adbForwarded = true;
+
+                string? probeError = await ProbeSocks5Async("127.0.0.1", settings.Port, ct).ConfigureAwait(false);
+                if (probeError != null)
+                {
+                    UpdateStatus("FAILED", probeError);
+                    return;
+                }
             }
             else if (isUsbRndis)
             {
                 UpdateStatus("WAIT_USB", "", 0, 0, "", "", settings.ConnectionFingerprint());
                 DateTime deadline = DateTime.UtcNow.AddMinutes(10);
-                UsbRndisAdapter? rndis;
-                while ((rndis = UsbNetworkNative.FindActiveUsbRndisAdapter()) == null)
+                UsbRndisAdapter? matchedRndis = null;
+                string? lastProbeError = null;
+                while (matchedRndis == null)
                 {
-                    if (DateTime.UtcNow >= deadline)
+                    var candidates = UsbNetworkNative.FindCandidateUsbRndisAdapters();
+                    if (candidates.Count > 0)
+                    {
+                        foreach (var cand in candidates)
+                        {
+                            string? err = await ProbeSocks5Async(cand.PhoneGatewayIpv4, settings.Port, ct).ConfigureAwait(false);
+                            if (err == null)
+                            {
+                                matchedRndis = cand;
+                                break;
+                            }
+                            lastProbeError = err;
+                        }
+                        if (matchedRndis != null) break;
+                        // If adapters exist but none answered yet, fail fast when only one unmistakable RNDIS exists or keep waiting until deadline.
+                        if (DateTime.UtcNow >= deadline)
+                        {
+                            UpdateStatus("FAILED", lastProbeError ?? "PHONE_UNREACHABLE");
+                            return;
+                        }
+                    }
+                    else if (DateTime.UtcNow >= deadline)
                     {
                         UpdateStatus("FAILED", "USB_RNDIS_MISSING");
                         return;
                     }
                     await Task.Delay(2000, ct).ConfigureAwait(false);
                 }
-                resolvedAdapter = rndis.AdapterName;
-                serverOverride = rndis.PhoneGatewayIpv4;
+                resolvedAdapter = matchedRndis.AdapterName;
+                serverOverride = matchedRndis.PhoneGatewayIpv4;
             }
             else
             {
@@ -201,21 +264,36 @@ public sealed class RoutingController : IDisposable
                     : matched.AdapterName;
                 adapterGuid = matched.InterfaceGuid;
                 await Task.Delay(2500, ct).ConfigureAwait(false);
-            }
 
-            string targetServer = isUsbAdb ? "127.0.0.1" : (serverOverride ?? settings.PhoneAddress.Trim());
-            string? probeError = await ProbeSocks5Async(targetServer, settings.Port, ct).ConfigureAwait(false);
-            if (probeError != null)
-            {
-                UpdateStatus("FAILED", probeError);
-                return;
+                string? probeError = await ProbeSocks5Async(settings.PhoneAddress.Trim(), settings.Port, ct).ConfigureAwait(false);
+                if (probeError != null)
+                {
+                    UpdateStatus("FAILED", probeError);
+                    return;
+                }
             }
 
             // Clean up any orphaned AkisLink sing-box.exe from an earlier crashed session and pick a free TUN name.
             await CleanupOrphanedSingBoxAsync(singBoxPath, ct).ConfigureAwait(false);
             string tunName = PickAvailableTunName();
+            string? directIface = UsbNetworkNative.FindNonPhoneDirectInterface(isUsbAdb ? null : resolvedAdapter);
 
-            var built = SingBoxConfigBuilder.Build(settings, resolvedAdapter, serverOverride: serverOverride, tunInterfaceName: tunName);
+            GeneratedSingBoxConfig built;
+            try
+            {
+                built = SingBoxConfigBuilder.Build(
+                    settings,
+                    resolvedAdapter,
+                    serverOverride: serverOverride,
+                    tunInterfaceName: tunName,
+                    directInterface: directIface);
+            }
+            catch (ArgumentException)
+            {
+                UpdateStatus("FAILED", "SETTINGS_INVALID");
+                return;
+            }
+
             string configPath = Path.Combine(_runtimeDirectory, "hotspot.json");
             ProcessNative.SaveTextAtomic(configPath, built.Json);
 
@@ -262,7 +340,7 @@ public sealed class RoutingController : IDisposable
                 }
                 else if (isUsbRndis)
                 {
-                    bool rndisUp = UsbNetworkNative.IsAdapterStillUp(resolvedAdapter);
+                    bool rndisUp = UsbNetworkNative.IsAdapterStillUp(resolvedAdapter, serverOverride);
                     if (!rndisUp)
                     {
                         disconnectStreak++;
@@ -313,7 +391,12 @@ public sealed class RoutingController : IDisposable
             try { proc?.Dispose(); } catch { }
             if (adbForwarded && adbPath != null)
             {
-                try { await AdbHelper.RunAsync(adbPath, $"forward --remove tcp:{settings.Port}", CancellationToken.None).ConfigureAwait(false); } catch { }
+                try
+                {
+                    using var adbCleanupCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    await AdbHelper.RunAsync(adbPath, $"forward --remove tcp:{settings.Port}", adbCleanupCts.Token).ConfigureAwait(false);
+                }
+                catch { }
             }
             if (engineExitedUnexpectedly)
             {
@@ -358,7 +441,7 @@ public sealed class RoutingController : IDisposable
 
         if (killedAny)
         {
-            await Task.Delay(500, ct).ConfigureAwait(false);
+            try { await Task.Delay(500, ct).ConfigureAwait(false); } catch { }
         }
     }
 
@@ -445,8 +528,19 @@ public sealed class RoutingController : IDisposable
         };
         using var proc = Process.Start(psi);
         if (proc == null) return false;
-        await proc.WaitForExitAsync(ct).ConfigureAwait(false);
-        return proc.ExitCode == 0;
+        try
+        {
+            // Drain both stdout and stderr concurrently to avoid 4 KB anonymous pipe deadlocks.
+            var outTask = proc.StandardOutput.ReadToEndAsync(ct);
+            var errTask = proc.StandardError.ReadToEndAsync(ct);
+            await Task.WhenAll(outTask, errTask, proc.WaitForExitAsync(ct)).ConfigureAwait(false);
+            return proc.ExitCode == 0;
+        }
+        catch (OperationCanceledException)
+        {
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            throw;
+        }
     }
 
     private void UpdateStatus(string phase, string code = "", int pid = 0, int apiPort = 0, string apiSecret = "", string startedUtc = "", string fingerprint = "")
@@ -460,6 +554,7 @@ public sealed class RoutingController : IDisposable
                 Code = code,
                 Timestamp = DateTime.UtcNow.ToString("o"),
                 EnginePid = pid,
+                WorkerPid = Environment.ProcessId,
                 ApiPort = apiPort,
                 ApiSecret = apiSecret,
                 StartedUtc = startedUtc,
@@ -481,6 +576,7 @@ public sealed class RoutingController : IDisposable
         Code = s.Code,
         Timestamp = s.Timestamp,
         EnginePid = s.EnginePid,
+        WorkerPid = s.WorkerPid,
         ApiPort = s.ApiPort,
         ApiSecret = s.ApiSecret,
         StartedUtc = s.StartedUtc,
@@ -489,13 +585,23 @@ public sealed class RoutingController : IDisposable
 
     public void Dispose()
     {
+        Task? task;
         int pid;
-        lock (_gate) pid = _singBoxPid;
+        lock (_gate)
+        {
+            task = _sessionTask;
+            pid = _singBoxPid;
+        }
         try { _sessionCts?.Cancel(); } catch { }
+        if (task != null)
+        {
+            try { task.Wait(TimeSpan.FromSeconds(5)); } catch { }
+        }
         if (pid > 0 && ProcessNative.IsProcessAlive(pid, "sing-box"))
         {
             try { ProcessNative.TerminateGracefullyAsync(pid, 2500).GetAwaiter().GetResult(); } catch { }
         }
-        _sessionCts?.Dispose();
+        try { _sessionCts?.Dispose(); } catch { }
+        _lifecycleLock.Dispose();
     }
 }

@@ -43,9 +43,19 @@ public static class AdbHelper
             RedirectStandardError = true
         };
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start adb.");
-        string output = await proc.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
-        await proc.WaitForExitAsync(ct).ConfigureAwait(false);
-        return (proc.ExitCode, output.Trim());
+        try
+        {
+            // Drain both stdout and stderr concurrently to prevent 4 KB anonymous pipe deadlocks.
+            var outTask = proc.StandardOutput.ReadToEndAsync(ct);
+            var errTask = proc.StandardError.ReadToEndAsync(ct);
+            await Task.WhenAll(outTask, errTask, proc.WaitForExitAsync(ct)).ConfigureAwait(false);
+            return (proc.ExitCode, outTask.Result.Trim());
+        }
+        catch (OperationCanceledException)
+        {
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            throw;
+        }
     }
 
     public static async Task<bool> IsDeviceReadyAsync(string adbPath, CancellationToken ct)
