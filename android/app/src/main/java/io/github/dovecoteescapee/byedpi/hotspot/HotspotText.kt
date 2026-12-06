@@ -24,6 +24,7 @@ object HotspotText {
             "UPSTREAM_VPN_UNAVAILABLE" -> "No active default internet / VPN route was found on this phone. Check your VPN or mobile data and retry." to "Bu telefonda etkin bir varsayılan internet / VPN rotası bulunamadı. VPN'inizi veya mobil veriyi kontrol edip tekrar deneyin."
             "BATTERY_LOW" -> "Sharing stopped automatically by the low-battery guard. Plug in a charger or adjust the threshold in Settings." to "Düşük pil koruması nedeniyle paylaşım otomatik durduruldu. Şarj kablosu takın veya Ayarlar'dan eşiği değiştirin."
             "DATA_LIMIT" -> "Sharing stopped automatically because the session data limit was reached." to "Oturum veri sınırına ulaşıldığı için paylaşım otomatik durduruldu."
+            "IDLE_TIMEOUT" -> "Sharing stopped automatically because no devices were connected within the idle timeout." to "Boşta kalma süresi boyunca bağlı cihaz olmadığı için paylaşım otomatik durduruldu."
             "WIFI_PERMISSION" -> "Nearby Wi-Fi permission is required. Allow it in app settings, then retry." to "Yakındaki Wi-Fi izni gerekiyor. Uygulama ayarlarından izin verip tekrar deneyin."
             "WIFI_UNSUPPORTED", "WIFI_INIT", "WIFI_SERVICE" -> "Wi-Fi Direct is unavailable. Check Wi-Fi, then retry." to "Wi-Fi Direct kullanılamıyor. Wi-Fi'ı kontrol edip tekrar deneyin."
             "GROUP_CONFLICT" -> "Another sharing app owns Wi-Fi Direct. Stop its sharing before starting AkisLink." to "Başka bir paylaşım uygulaması Wi-Fi Direct'i kullanıyor. AkisLink'i başlatmadan önce onun paylaşımını durdurun."

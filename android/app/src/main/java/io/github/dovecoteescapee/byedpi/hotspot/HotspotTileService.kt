@@ -57,6 +57,7 @@ class HotspotTileService : TileService() {
             .putExtra("http_proxy", config.httpProxy)
             .putExtra("min_battery", config.minBatteryPercent)
             .putExtra("data_limit_mb", config.dataLimitMb)
+            .putExtra("idle_timeout_min", config.idleTimeoutMinutes)
         runCatching {
             startForegroundService(startIntent)
             syncTile(forceState = Tile.STATE_ACTIVE)

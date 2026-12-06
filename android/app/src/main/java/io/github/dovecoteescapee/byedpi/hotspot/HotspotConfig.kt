@@ -13,7 +13,8 @@ data class HotspotConfig(
     val upstream: Int = UPSTREAM_CELLULAR,
     val httpProxy: Boolean = true,
     val minBatteryPercent: Int = 0,
-    val dataLimitMb: Int = 0
+    val dataLimitMb: Int = 0,
+    val idleTimeoutMinutes: Int = 0
 ) {
     companion object {
         const val PRESET_DEFAULT = 0
@@ -123,6 +124,7 @@ data class HotspotConfig(
         require(upstream in 0..MAX_UPSTREAM) { "OPTIONS" }
         require(minBatteryPercent in 0..50) { "OPTIONS" }
         require(dataLimitMb in 0..1048576) { "OPTIONS" }
+        require(idleTimeoutMinutes in 0..720) { "OPTIONS" }
         if (bypass && strategy == STRATEGY_CUSTOM_CLI) {
             val parsed = parseAndValidateCustomArgs(customArgs)
             require(parsed.isNotEmpty()) { "CUSTOM_ARGS" }
@@ -132,7 +134,7 @@ data class HotspotConfig(
     }
 
     // Never include the password in logs, reports or exception messages.
-    override fun toString() = "HotspotConfig(band=$band, strategy=$strategy, bypass=$bypass, upstream=$upstream, httpProxy=$httpProxy, minBattery=$minBatteryPercent, dataLimitMb=$dataLimitMb)"
+    override fun toString() = "HotspotConfig(band=$band, strategy=$strategy, bypass=$bypass, upstream=$upstream, httpProxy=$httpProxy, minBattery=$minBatteryPercent, dataLimitMb=$dataLimitMb, idleMin=$idleTimeoutMinutes)"
 }
 
 enum class SessionPhase { STOPPED, WAIT_MOBILE, CREATE_HOTSPOT, START_FORWARDER, READY, STOPPING, FAILED }

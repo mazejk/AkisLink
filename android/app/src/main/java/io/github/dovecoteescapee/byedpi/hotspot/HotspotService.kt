@@ -85,6 +85,8 @@ class HotspotService : LifecycleService() {
     private var enableHttpProxy = true
     private var minBatteryPercent = 0
     private var dataLimitMb = 0
+    private var idleTimeoutMinutes = 0
+    private var idleSinceMs = 0L
     private var testUdp = false
     private var password = ""
     private var cpuLock: PowerManager.WakeLock? = null
@@ -115,7 +117,8 @@ class HotspotService : LifecycleService() {
     }
     private fun startSafetyGuards(session: Int) {
         stopSafetyGuards()
-        if (minBatteryPercent <= 0 && dataLimitMb <= 0) return
+        idleSinceMs = 0L
+        if (minBatteryPercent <= 0 && dataLimitMb <= 0 && (idleTimeoutMinutes <= 0 || usb)) return
         val task = object : Runnable {
             override fun run() {
                 if (!active || session != epoch) return
@@ -140,6 +143,19 @@ class HotspotService : LifecycleService() {
                     if ((sessionRxBytes + sessionTxBytes) >= limitBytes) {
                         fail("DATA_LIMIT", "$dataLimitMb MB")
                         return
+                    }
+                }
+                if (idleTimeoutMinutes > 0 && !usb) {
+                    refreshGroupClients(session)
+                    if (connectedClients == 0) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (idleSinceMs == 0L) idleSinceMs = now
+                        else if (now - idleSinceMs >= idleTimeoutMinutes.toLong() * 60_000L) {
+                            fail("IDLE_TIMEOUT", "$idleTimeoutMinutes min")
+                            return
+                        }
+                    } else {
+                        idleSinceMs = 0L
                     }
                 }
                 main.postDelayed(this, GUARD_CHECK_MS)
@@ -203,6 +219,7 @@ class HotspotService : LifecycleService() {
         enableHttpProxy = intent.getBooleanExtra("http_proxy", savedConfig.httpProxy)
         minBatteryPercent = intent.getIntExtra("min_battery", savedConfig.minBatteryPercent).coerceIn(0, 50)
         dataLimitMb = intent.getIntExtra("data_limit_mb", savedConfig.dataLimitMb).coerceIn(0, 1048576)
+        idleTimeoutMinutes = intent.getIntExtra("idle_timeout_min", savedConfig.idleTimeoutMinutes).coerceIn(0, 720)
         testUdp = BuildConfig.DEBUG && intent.getBooleanExtra("test_udp", false)
         report("Waiting for upstream network…")
         transition(SessionPhase.WAIT_MOBILE)

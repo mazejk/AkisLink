@@ -115,7 +115,7 @@ class HotspotConfigTest {
         }
         val codes = listOf(
             "WIFI_LOST", "WIFI_OFF", "MOBILE_LOST", "MOBILE_UNAVAILABLE", "MOBILE_REQUEST",
-            "UPSTREAM_WIFI_UNAVAILABLE", "UPSTREAM_VPN_UNAVAILABLE", "BATTERY_LOW", "DATA_LIMIT",
+            "UPSTREAM_WIFI_UNAVAILABLE", "UPSTREAM_VPN_UNAVAILABLE", "BATTERY_LOW", "DATA_LIMIT", "IDLE_TIMEOUT",
             "WIFI_PERMISSION", "WIFI_UNSUPPORTED", "WIFI_INIT", "WIFI_SERVICE",
             "GROUP_CONFLICT", "NO_GROUP", "GROUP_TIMEOUT", "GROUP_BAND", "GROUP_CREATE",
             "ENGINE_EXIT", "ENGINE_START", "UNKNOWN"
@@ -198,10 +198,11 @@ class HotspotConfigTest {
     }
 
     @Test fun upstreamAndSafetyGuardsValidateProperly() {
-        working.copy(upstream = HotspotConfig.UPSTREAM_WIFI, httpProxy = true, minBatteryPercent = 20, dataLimitMb = 5120).validate()
-        working.copy(upstream = HotspotConfig.UPSTREAM_SYSTEM_VPN, httpProxy = false, minBatteryPercent = 0, dataLimitMb = 0).validate()
+        working.copy(upstream = HotspotConfig.UPSTREAM_WIFI, httpProxy = true, minBatteryPercent = 20, dataLimitMb = 5120, idleTimeoutMinutes = 30).validate()
+        working.copy(upstream = HotspotConfig.UPSTREAM_SYSTEM_VPN, httpProxy = false, minBatteryPercent = 0, dataLimitMb = 0, idleTimeoutMinutes = 0).validate()
         assertTrue(runCatching { working.copy(upstream = 99).validate() }.isFailure)
         assertTrue(runCatching { working.copy(minBatteryPercent = 80).validate() }.isFailure)
         assertTrue(runCatching { working.copy(dataLimitMb = -1).validate() }.isFailure)
+        assertTrue(runCatching { working.copy(idleTimeoutMinutes = 9999).validate() }.isFailure)
     }
 }

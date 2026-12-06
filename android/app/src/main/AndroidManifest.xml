@@ -35,5 +35,13 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+        <receiver android:name=".hotspot.HotspotAutomationReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.dovecoteescapee.byedpi.ACTION_START" />
+                <action android:name="io.github.dovecoteescapee.byedpi.ACTION_STOP" />
+                <action android:name="io.github.dovecoteescapee.byedpi.ACTION_TOGGLE" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

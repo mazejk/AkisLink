@@ -5,10 +5,15 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.*
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
+import android.graphics.drawable.RippleDrawable
 import android.os.*
 import android.provider.Settings
 import android.text.InputType
@@ -35,6 +40,9 @@ class HotspotActivity : Activity() {
         )
         private val batteryGuardValues = intArrayOf(0, 15, 20, 25)
         private val dataLimitValues = intArrayOf(0, 1024, 2048, 5120, 10240)
+        private val idleTimeoutValues = intArrayOf(0, 15, 30, 60)
+        private const val ACTION_SHORTCUT_TOGGLE = "io.github.dovecoteescapee.byedpi.SHORTCUT_TOGGLE"
+        private const val ACTION_SHORTCUT_QR = "io.github.dovecoteescapee.byedpi.SHORTCUT_QR"
     }
     private lateinit var settings: HotspotSettings
     private lateinit var status: TextView
@@ -58,6 +66,7 @@ class HotspotActivity : Activity() {
     private lateinit var httpProxySwitch: Switch
     private lateinit var batteryGuardSpinner: Spinner
     private lateinit var dataLimitSpinner: Spinner
+    private lateinit var idleTimeoutSpinner: Spinner
     private lateinit var scroll: ScrollView
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var page = 0
@@ -74,8 +83,15 @@ class HotspotActivity : Activity() {
     private var draftHttpProxy = true
     private var draftMinBattery = 0
     private var draftDataLimitMb = 0
+    private var draftIdleMinutes = 0
+    private var isDarkTheme = false
     private var foregroundColor = Color.BLACK
+    private var mutedColor = Color.GRAY
     private var cardColor = Color.WHITE
+    private var fieldColor = Color.rgb(238, 243, 250)
+    private var borderColor = Color.rgb(215, 226, 238)
+    private var accentColor = Color.rgb(18, 119, 199)
+    private var cyanAccentColor = Color.rgb(49, 189, 230)
     private var lastDiagnosticsText = ""
     private val handler = Handler(Looper.getMainLooper())
     private fun t(en: String, tr: String) = HotspotText.text(settings.language, en, tr)
@@ -100,8 +116,19 @@ class HotspotActivity : Activity() {
             draftHttpProxy = state.getBoolean("draftHttpProxy", draftHttpProxy)
             draftMinBattery = state.getInt("draftMinBattery", draftMinBattery)
             draftDataLimitMb = state.getInt("draftDataLimitMb", draftDataLimitMb)
+            draftIdleMinutes = state.getInt("draftIdleMinutes", draftIdleMinutes)
         }
+        publishDynamicShortcuts()
         buildScreen()
+        if (state == null) {
+            when (intent?.action) {
+                ACTION_SHORTCUT_TOGGLE -> handler.post {
+                    if (HotspotService.isActive) startService(Intent(this, HotspotService::class.java).setAction("STOP"))
+                    else startSharing()
+                }
+                ACTION_SHORTCUT_QR -> handler.post { showWifiQrDialog() }
+            }
+        }
         if (state == null && BuildConfig.DEBUG && intent.getBooleanExtra("test_start", false)) {
             draftMode = if (intent.getBooleanExtra("usb", false)) 1 else if (intent.getBooleanExtra("borrow_group", false)) 2 else 0
             draftStrategy = intent.getIntExtra("strategy", HotspotConfig.STRATEGY_DIRECT).coerceIn(0, HotspotConfig.MAX_STRATEGY)
@@ -116,6 +143,7 @@ class HotspotActivity : Activity() {
         draftMode = if (settings.usbMode) 1 else 0
         draftUpstream = saved.upstream; draftHttpProxy = saved.httpProxy
         draftMinBattery = saved.minBatteryPercent; draftDataLimitMb = saved.dataLimitMb
+        draftIdleMinutes = saved.idleTimeoutMinutes
     }
     private fun captureDraft() {
         if (!::name.isInitialized) return
@@ -127,6 +155,7 @@ class HotspotActivity : Activity() {
         draftHttpProxy = httpProxySwitch.isChecked
         draftMinBattery = batteryGuardValues.getOrElse(batteryGuardSpinner.selectedItemPosition) { 0 }
         draftDataLimitMb = dataLimitValues.getOrElse(dataLimitSpinner.selectedItemPosition) { 0 }
+        draftIdleMinutes = idleTimeoutValues.getOrElse(idleTimeoutSpinner.selectedItemPosition) { 0 }
     }
     private fun draft() = HotspotConfig(
         "DIRECT-AL-${name.text.toString().trim()}",
@@ -138,13 +167,58 @@ class HotspotActivity : Activity() {
         upstreamSpinner.selectedItemPosition,
         httpProxySwitch.isChecked,
         batteryGuardValues.getOrElse(batteryGuardSpinner.selectedItemPosition) { 0 },
-        dataLimitValues.getOrElse(dataLimitSpinner.selectedItemPosition) { 0 }
+        dataLimitValues.getOrElse(dataLimitSpinner.selectedItemPosition) { 0 },
+        idleTimeoutValues.getOrElse(idleTimeoutSpinner.selectedItemPosition) { 0 }
     )
-    private fun label(parent: LinearLayout, value: String, size: Float = 15f): TextView = TextView(this).apply {
-        text = value; textSize = size; setTextColor(foregroundColor); setPadding(0, dp(6), 0, dp(6)); parent.addView(this)
+    private fun publishDynamicShortcuts() {
+        runCatching {
+            val sm = getSystemService(ShortcutManager::class.java) ?: return
+            val toggleShortcut = ShortcutInfo.Builder(this, "toggle_sharing")
+                .setShortLabel(t("Toggle sharing", "Paylaşımı değiştir"))
+                .setLongLabel(t("Start or stop AkisLink sharing", "AkisLink paylaşımını başlat/durdur"))
+                .setIcon(Icon.createWithResource(this, R.drawable.ic_notification))
+                .setIntent(Intent(this, HotspotActivity::class.java).setAction(ACTION_SHORTCUT_TOGGLE))
+                .build()
+            val qrShortcut = ShortcutInfo.Builder(this, "show_qr")
+                .setShortLabel(t("Wi-Fi QR code", "Wi-Fi QR kodu"))
+                .setLongLabel(t("Show AkisLink Wi-Fi QR code", "AkisLink Wi-Fi QR kodunu göster"))
+                .setIcon(Icon.createWithResource(this, R.drawable.ic_notification))
+                .setIntent(Intent(this, HotspotActivity::class.java).setAction(ACTION_SHORTCUT_QR))
+                .build()
+            sm.dynamicShortcuts = listOf(toggleShortcut, qrShortcut)
+        }
     }
-    private fun button(parent: LinearLayout, value: String, click: () -> Unit): Button = Button(this).apply {
-        text = value; isAllCaps = false; parent.addView(this); setOnClickListener { click() }
+    private fun pillDrawable(fill: Int, stroke: Int, radiusDp: Int = 11, strokeDp: Int = 1): android.graphics.drawable.Drawable {
+        val base = GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = dp(radiusDp).toFloat()
+            if (strokeDp > 0) setStroke(dp(strokeDp).coerceAtLeast(1), stroke)
+        }
+        val rippleColor = if (isDarkTheme) Color.argb(45, 255, 255, 255) else Color.argb(30, 18, 119, 199)
+        return RippleDrawable(ColorStateList.valueOf(rippleColor), base, null)
+    }
+    private fun label(parent: LinearLayout, value: String, size: Float = 15f, muted: Boolean = false): TextView = TextView(this).apply {
+        text = value; textSize = size; setTextColor(if (muted) mutedColor else foregroundColor); setPadding(0, dp(5), 0, dp(5)); parent.addView(this)
+    }
+    private fun button(parent: LinearLayout, value: String, primary: Boolean = false, selected: Boolean = false, click: () -> Unit): Button = Button(this).apply {
+        text = value; isAllCaps = false; textSize = 14f
+        val fill = when {
+            primary -> accentColor
+            selected -> if (isDarkTheme) Color.rgb(24, 52, 78) else Color.rgb(225, 241, 254)
+            else -> fieldColor
+        }
+        val stroke = when {
+            primary -> accentColor
+            selected -> cyanAccentColor
+            else -> borderColor
+        }
+        setTextColor(if (primary) Color.WHITE else foregroundColor)
+        background = pillDrawable(fill, stroke, 11, if (selected) 2 else 1)
+        stateListAnimator = null
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+        val lp = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(4); leftMargin = dp(3); rightMargin = dp(3) }
+        parent.addView(this, lp)
+        setOnClickListener { click() }
     }
     private fun spinner(parent: LinearLayout, values: Array<String>, selected: Int = 0) = Spinner(this).apply {
         adapter = object : ArrayAdapter<String>(this@HotspotActivity, android.R.layout.simple_spinner_dropdown_item, values) {
@@ -153,18 +227,29 @@ class HotspotActivity : Activity() {
             override fun getDropDownView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
                 super.getDropDownView(position, convertView, parent).apply { (this as TextView).setTextColor(foregroundColor); setBackgroundColor(cardColor) }
         }
-        setSelection(selected); parent.addView(this)
+        background = GradientDrawable().apply {
+            setColor(fieldColor); cornerRadius = dp(10).toFloat(); setStroke(dp(1).coerceAtLeast(1), borderColor)
+        }
+        setPadding(dp(10), dp(4), dp(10), dp(4))
+        setSelection(selected)
+        parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2); bottomMargin = dp(6) })
     }
     private fun card(parent: LinearLayout): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(10), dp(16), dp(10))
-        background = GradientDrawable().apply { setColor(cardColor); cornerRadius = dp(16).toFloat() }
+        orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14))
+        background = GradientDrawable().apply {
+            setColor(cardColor); cornerRadius = dp(16).toFloat(); setStroke(dp(1).coerceAtLeast(1), borderColor)
+        }
         parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
     }
     private fun edit(parent: LinearLayout, value: String, secret: Boolean = false) = EditText(this).apply {
-        setSingleLine(); setText(value); setTextColor(foregroundColor)
+        setSingleLine(); setText(value); setTextColor(foregroundColor); setHintTextColor(mutedColor)
+        background = GradientDrawable().apply {
+            setColor(fieldColor); cornerRadius = dp(10).toFloat(); setStroke(dp(1).coerceAtLeast(1), borderColor)
+        }
+        setPadding(dp(12), dp(10), dp(12), dp(10))
         inputType = InputType.TYPE_CLASS_TEXT or if (secret) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         if (secret) { transformationMethod = android.text.method.PasswordTransformationMethod.getInstance(); importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO }
-        parent.addView(this)
+        parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2); bottomMargin = dp(6) })
     }
     private fun choosePreset(which: Int) {
         when (which) {
@@ -364,40 +449,45 @@ class HotspotActivity : Activity() {
     }
     private fun buildScreen() {
         val dark = settings.theme == 2 || (settings.theme == 0 && resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
-        foregroundColor = if (dark) Color.rgb(231, 237, 246) else Color.rgb(23, 39, 60)
-        cardColor = if (dark) Color.rgb(28, 39, 55) else Color.WHITE
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(24)); setBackgroundColor(if (dark) Color.rgb(15, 23, 36) else Color.rgb(239, 244, 250)) }
+        isDarkTheme = dark
+        foregroundColor = if (dark) Color.rgb(237, 244, 255) else Color.rgb(21, 41, 66)
+        mutedColor = if (dark) Color.rgb(171, 192, 216) else Color.rgb(85, 107, 131)
+        cardColor = if (dark) Color.rgb(25, 35, 51) else Color.WHITE
+        fieldColor = if (dark) Color.rgb(17, 28, 44) else Color.rgb(238, 243, 250)
+        borderColor = if (dark) Color.rgb(42, 59, 80) else Color.rgb(215, 226, 238)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(24)); setBackgroundColor(if (dark) Color.rgb(16, 23, 34) else Color.rgb(244, 247, 251)) }
         val brand = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }; root.addView(brand)
         brand.addView(ImageView(this).apply { setImageResource(R.drawable.splitwire_logo); contentDescription = "AkisLink" }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(10) })
-        label(brand, "AkisLink", 27f).setTypeface(null, Typeface.BOLD)
-        val languageRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; root.addView(languageRow)
-        label(languageRow, "Language / Dil", 14f)
+        label(brand, "AkisLink", 26f).setTypeface(null, Typeface.BOLD)
+        val languageRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }; root.addView(languageRow)
+        label(languageRow, "Language / Dil", 13f, muted = true)
         for ((code, title) in listOf("en" to "English", "tr" to "Türkçe")) {
-            button(languageRow, if (settings.language == code) "✓ $title" else title) {
-                captureDraft(); settings.language = code; buildScreen()
+            button(languageRow, title, selected = settings.language == code) {
+                captureDraft(); settings.language = code; publishDynamicShortcuts(); buildScreen()
                 if (HotspotService.isActive) startService(Intent(this, HotspotService::class.java).setAction("REFRESH_UI"))
-            }
+            }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) }
         }
-        val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; root.addView(nav)
+        val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(6), 0, dp(8)) }; root.addView(nav)
         for ((index, title) in listOf(t("Home", "Ana ekran"), t("Settings", "Ayarlar"), t("Help", "Yardım")).withIndex()) {
-            button(nav, title) { captureDraft(); page = index; buildScreen() }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            button(nav, title, selected = page == index) { captureDraft(); page = index; buildScreen() }.layoutParams =
+                LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(3); rightMargin = dp(3) }
         }
         val home = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (page == 0) View.VISIBLE else View.GONE }; root.addView(home)
         val connection = card(home)
-        status = label(connection, "", 21f); details = label(connection, "")
-        stats = label(connection, "", 13f)
+        status = label(connection, "", 21f).apply { setTypeface(null, Typeface.BOLD) }; details = label(connection, "")
+        stats = label(connection, "", 13f, muted = true)
         batteryWarning = label(connection, "", 13f).apply { setTextColor(Color.rgb(217, 119, 6)) }
-        error = label(connection, "", 14f)
-        action = button(connection, "") {
+        error = label(connection, "", 14f).apply { setTextColor(Color.rgb(239, 108, 92)) }
+        action = button(connection, "", primary = true) {
             if (HotspotService.isActive) startService(Intent(this, HotspotService::class.java).setAction("STOP")) else startSharing()
         }
-        val transportRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; connection.addView(transportRow)
-        button(transportRow, if (draftMode != 1) "✓ " + t("Wi-Fi Hotspot", "Wi-Fi Erişim Noktası") else t("Wi-Fi Hotspot", "Wi-Fi Erişim Noktası")) {
+        val transportRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, dp(4)) }; connection.addView(transportRow)
+        button(transportRow, t("Wi-Fi Hotspot", "Wi-Fi Erişim Noktası"), selected = draftMode != 1) {
             captureDraft(); draftMode = 0; settings.usbMode = false; buildScreen()
-        }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        button(transportRow, if (draftMode == 1) "✓ " + t("USB Cable", "USB Kablo") else t("USB Cable", "USB Kablo")) {
+        }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) }
+        button(transportRow, t("USB Cable", "USB Kablo"), selected = draftMode == 1) {
             captureDraft(); draftMode = 1; settings.usbMode = true; buildScreen()
-        }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4) }
         label(connection, t("Wi-Fi works wirelessly; USB Cable shares full TCP + UDP while charging (requires USB debugging on the phone).", "Wi-Fi kablosuz çalışır; USB Kablo şarj ederken tam TCP + UDP paylaşır (telefonda USB hata ayıklama gerekir)."), 13f)
         val presetCard = card(home)
         label(presetCard, t("Preset", "Ön ayar"), 19f)
@@ -465,6 +555,21 @@ class HotspotActivity : Activity() {
             "5 GB",
             "10 GB"
         ), limitIdx)
+        label(hotspot, t("Auto-stop when idle (Wi-Fi hotspot)", "Boşta kalınca otomatik durdur (Wi-Fi)"))
+        val idleIdx = idleTimeoutValues.indexOf(draftIdleMinutes).coerceAtLeast(0)
+        idleTimeoutSpinner = spinner(hotspot, arrayOf(
+            t("Off", "Kapalı"),
+            t("15 minutes with no devices", "Cihaz yokken 15 dakika"),
+            t("30 minutes with no devices", "Cihaz yokken 30 dakika"),
+            t("60 minutes with no devices", "Cihaz yokken 60 dakika")
+        ), idleIdx)
+        hotspot.addView(Switch(this).apply {
+            text = t("Allow Tasker / MacroDroid automation intents", "Tasker / MacroDroid otomasyon komutlarına izin ver")
+            setTextColor(foregroundColor)
+            isChecked = settings.allowAutomation
+            setOnCheckedChangeListener { _, allowed -> settings.allowAutomation = allowed }
+        })
+        label(hotspot, t("Actions: io.github.dovecoteescapee.byedpi.ACTION_START / ACTION_STOP / ACTION_TOGGLE (off by default).", "Eylemler: io.github.dovecoteescapee.byedpi.ACTION_START / ACTION_STOP / ACTION_TOGGLE (varsayılan kapalı)."), 12f, muted = true)
         bypass = Switch(this).apply { text = t("Bypass restrictions", "Engelleri aş"); setTextColor(foregroundColor); isChecked = draftBypass; hotspot.addView(this) }
         val advanced = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (advancedVisible) View.VISIBLE else View.GONE }
         hotspot.addView(Switch(this).apply {
@@ -502,7 +607,7 @@ class HotspotActivity : Activity() {
         button(settingsPage, t("Discard unsaved edits", "Kaydedilmemiş değişiklikleri iptal et")) { loadSaved(); buildScreen() }
         button(settingsPage, t("Restore default tuning (draft)", "Varsayılan ayarları geri yükle (taslak)")) {
             captureDraft(); draftBand = 0; draftStrategy = HotspotConfig.STRATEGY_DIRECT; draftBypass = false; draftCustomArgs = ""; draftMode = 0
-            draftUpstream = HotspotConfig.UPSTREAM_CELLULAR; draftHttpProxy = true; draftMinBattery = 0; draftDataLimitMb = 0
+            draftUpstream = HotspotConfig.UPSTREAM_CELLULAR; draftHttpProxy = true; draftMinBattery = 0; draftDataLimitMb = 0; draftIdleMinutes = 0
             buildScreen()
         }
         val appearance = card(settingsPage)
@@ -680,6 +785,7 @@ class HotspotActivity : Activity() {
                 .putExtra("http_proxy", httpProxySwitch.isChecked)
                 .putExtra("min_battery", batteryGuardValues.getOrElse(batteryGuardSpinner.selectedItemPosition) { 0 })
                 .putExtra("data_limit_mb", dataLimitValues.getOrElse(dataLimitSpinner.selectedItemPosition) { 0 })
+                .putExtra("idle_timeout_min", idleTimeoutValues.getOrElse(idleTimeoutSpinner.selectedItemPosition) { 0 })
                 .putExtra("test_udp", BuildConfig.DEBUG && intent.getBooleanExtra("test_udp", false)))
         } catch (e: Exception) { error.text = HotspotText.error(settings.language, "ENGINE_START"); toast(error.text.toString()) }
     }
@@ -699,6 +805,7 @@ class HotspotActivity : Activity() {
         outState.putInt("draftMode", draftMode)
         outState.putInt("draftUpstream", draftUpstream); outState.putBoolean("draftHttpProxy", draftHttpProxy)
         outState.putInt("draftMinBattery", draftMinBattery); outState.putInt("draftDataLimitMb", draftDataLimitMb)
+        outState.putInt("draftIdleMinutes", draftIdleMinutes)
         super.onSaveInstanceState(outState)
     }
     override fun onResume() { super.onResume(); handler.post(refresh) }

@@ -19,6 +19,10 @@ class HotspotSettings(context: Context) {
     val httpProxy: Boolean get() = prefs.getBoolean("httpProxy", true)
     val minBatteryPercent: Int get() = prefs.getInt("minBatteryPercent", 0).coerceIn(0, 50)
     val dataLimitMb: Int get() = prefs.getInt("dataLimitMb", 0).coerceIn(0, 1048576)
+    val idleTimeoutMinutes: Int get() = prefs.getInt("idleTimeoutMinutes", 0).coerceIn(0, 720)
+    var allowAutomation: Boolean
+        get() = prefs.getBoolean("allowAutomation", false)
+        set(value) { prefs.edit().putBoolean("allowAutomation", value).apply() }
     var language: String
         get() = prefs.getString("language", if (Locale.getDefault().language == "tr") "tr" else "en")!!
         set(value) { prefs.edit().putString("language", if (value == "tr") "tr" else "en").apply() }
@@ -30,7 +34,7 @@ class HotspotSettings(context: Context) {
         set(value) { prefs.edit().putBoolean("usbMode", value).apply() }
     val config: HotspotConfig get() = HotspotConfig(
         name, password, band, strategy, bypass, customArgs,
-        upstream, httpProxy, minBatteryPercent, dataLimitMb
+        upstream, httpProxy, minBatteryPercent, dataLimitMb, idleTimeoutMinutes
     )
     fun save(
         name: String,
@@ -42,11 +46,12 @@ class HotspotSettings(context: Context) {
         upstream: Int = this.upstream,
         httpProxy: Boolean = this.httpProxy,
         minBatteryPercent: Int = this.minBatteryPercent,
-        dataLimitMb: Int = this.dataLimitMb
+        dataLimitMb: Int = this.dataLimitMb,
+        idleTimeoutMinutes: Int = this.idleTimeoutMinutes
     ) {
         HotspotConfig(
             name, password, band, strategy, bypass, customArgs,
-            upstream, httpProxy, minBatteryPercent, dataLimitMb
+            upstream, httpProxy, minBatteryPercent, dataLimitMb, idleTimeoutMinutes
         ).validate()
         prefs.edit()
             .putString("name", name)
@@ -59,10 +64,11 @@ class HotspotSettings(context: Context) {
             .putBoolean("httpProxy", httpProxy)
             .putInt("minBatteryPercent", minBatteryPercent)
             .putInt("dataLimitMb", dataLimitMb)
+            .putInt("idleTimeoutMinutes", idleTimeoutMinutes)
             .apply()
     }
     fun save(config: HotspotConfig) = save(
         config.name, config.password, config.band, config.strategy, config.bypass, config.customArgs,
-        config.upstream, config.httpProxy, config.minBatteryPercent, config.dataLimitMb
+        config.upstream, config.httpProxy, config.minBatteryPercent, config.dataLimitMb, config.idleTimeoutMinutes
     )
 }
