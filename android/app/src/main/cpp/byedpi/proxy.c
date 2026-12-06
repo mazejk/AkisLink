@@ -367,7 +367,11 @@ int create_conn(struct poolhd *pool,
         return -1;
     }
     #ifdef __linux__
+#ifdef SPLITWIRE_MOBILE
+    int syn_count = params.dp_count > 1 ? 1 : 3;
+#else
     int syn_count = 1;
+#endif
     if (setsockopt(sfd, IPPROTO_TCP,
             TCP_SYNCNT, (char *)&syn_count, sizeof(syn_count))) {
         uniperror("setsockopt TCP_SYNCNT");

@@ -1,8 +1,8 @@
 package io.github.dovecoteescapee.byedpi.hotspot
 
 import android.content.Context
-import java.util.UUID
 import java.util.Locale
+import java.util.UUID
 
 class HotspotSettings(context: Context) {
     private val prefs = context.getSharedPreferences("hotspot", Context.MODE_PRIVATE)
@@ -10,7 +10,8 @@ class HotspotSettings(context: Context) {
     val password: String get() = prefs.getString("password", null) ?: UUID.randomUUID()
         .toString().replace("-", "").take(16).also { prefs.edit().putString("password", it).apply() }
     val band: Int get() = prefs.getInt("band", 0).coerceIn(0, 2)
-    val strategy: Int get() = prefs.getInt("strategy", 2).coerceIn(0, HotspotActivity.profiles.lastIndex)
+    val strategy: Int get() = prefs.getInt("strategy", HotspotConfig.STRATEGY_DIRECT)
+        .coerceIn(0, HotspotConfig.MAX_STRATEGY)
     val bypass: Boolean get() = prefs.getBoolean("bypass", false)
     var language: String
         get() = prefs.getString("language", if (Locale.getDefault().language == "tr") "tr" else "en")!!

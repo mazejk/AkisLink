@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <string.h>
 #include <netdb.h>
 
@@ -39,15 +40,30 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocketWithComman
         __attribute__((unused)) jobject thiz,
         jobjectArray args) {
     int argc = (*env)->GetArrayLength(env, args);
-    char *argv[argc];
+    if (argc <= 0) {
+        return -1;
+    }
+    char **argv = calloc((size_t)argc, sizeof(char *));
+    if (!argv) {
+        return -1;
+    }
     for (int i = 0; i < argc; i++) {
         jstring arg = (jstring) (*env)->GetObjectArrayElement(env, args, i);
         const char *arg_str = (*env)->GetStringUTFChars(env, arg, 0);
-        argv[i] = strdup(arg_str);
-        (*env)->ReleaseStringUTFChars(env, arg, arg_str);
+        argv[i] = arg_str ? strdup(arg_str) : strdup("");
+        if (arg_str) {
+            (*env)->ReleaseStringUTFChars(env, arg, arg_str);
+        }
+        (*env)->DeleteLocalRef(env, arg);
     }
 
     int res = parse_args(argc, argv);
+    for (int i = 0; i < argc; i++) {
+        if (argv[i] && argv[i] != params.protect_path) {
+            free(argv[i]);
+        }
+    }
+    free(argv);
     if (res < 0) {
         uniperror("parse_args");
         return -1;
@@ -56,6 +72,7 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocketWithComman
     int fd = listen_socket((struct sockaddr_ina *)&params.laddr);
     if (fd < 0) {
         uniperror("listen_socket");
+        reset_params();
         return -1;
     }
     LOG(LOG_S, "listen_socket, fd: %d", fd);

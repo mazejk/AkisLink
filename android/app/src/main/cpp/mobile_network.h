@@ -1,7 +1,8 @@
 #pragma once
 #include <android/multinetwork.h>
 #include <netdb.h>
-extern net_handle_t splitwire_network;
+net_handle_t splitwire_get_mobile_network(void);
+void splitwire_set_mobile_network(net_handle_t handle);
 int splitwire_bind_mobile(int fd);
 int splitwire_resolve(const char *host, const char *service,
                      const struct addrinfo *hints, struct addrinfo **result);

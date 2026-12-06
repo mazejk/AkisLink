@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.*
+import android.provider.Settings
 import android.text.InputType
 import android.view.View
 import android.widget.*
@@ -20,13 +21,18 @@ import java.util.UUID
 
 class HotspotActivity : Activity() {
     companion object {
-        val profiles = arrayOf("Disorder", "Split", "Direct", "Disorder + TLS split", "Split + TLS split",
+        val profiles = arrayOf(
+            "Disorder", "Split", "Direct", "Disorder + TLS split", "Split + TLS split",
             "SNI split", "SNI disorder", "Fake packet (TTL 3)", "OOB split", "Reverse OOB split",
-            "Fake packet (TTL 8)", "TLS record split", "Multiple splits")
+            "Fake packet (TTL 8)", "TLS record split", "Multiple splits",
+            "Smart Auto OOB", "OOB + UDP fake"
+        )
     }
     private lateinit var settings: HotspotSettings
     private lateinit var status: TextView
     private lateinit var details: TextView
+    private lateinit var stats: TextView
+    private lateinit var batteryWarning: TextView
     private lateinit var pending: TextView
     private lateinit var error: TextView
     private lateinit var diagnostics: TextView
@@ -44,11 +50,12 @@ class HotspotActivity : Activity() {
     private var draftName = ""
     private var draftPassword = ""
     private var draftBand = 0
-    private var draftStrategy = 2
+    private var draftStrategy = HotspotConfig.STRATEGY_DIRECT
     private var draftBypass = false
     private var draftMode = 0
     private var foregroundColor = Color.BLACK
     private var cardColor = Color.WHITE
+    private var lastDiagnosticsText = ""
     private val handler = Handler(Looper.getMainLooper())
     private fun t(en: String, tr: String) = HotspotText.text(settings.language, en, tr)
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -71,8 +78,8 @@ class HotspotActivity : Activity() {
         buildScreen()
         if (state == null && BuildConfig.DEBUG && intent.getBooleanExtra("test_start", false)) {
             draftMode = if (intent.getBooleanExtra("usb", false)) 1 else if (intent.getBooleanExtra("borrow_group", false)) 2 else 0
-            draftStrategy = intent.getIntExtra("strategy", 2).coerceIn(0, 12)
-            draftBypass = draftStrategy != 2
+            draftStrategy = intent.getIntExtra("strategy", HotspotConfig.STRATEGY_DIRECT).coerceIn(0, HotspotConfig.MAX_STRATEGY)
+            draftBypass = draftStrategy != HotspotConfig.STRATEGY_DIRECT
             buildScreen(); handler.post { startSharing() }
         }
     }
@@ -116,10 +123,27 @@ class HotspotActivity : Activity() {
         parent.addView(this)
     }
     private fun choosePreset(which: Int) {
-        if (which == 2) return
-        draftStrategy = if (which == 1) 8 else 2; draftBypass = which == 1
+        when (which) {
+            HotspotConfig.PRESET_DEFAULT -> {
+                draftStrategy = HotspotConfig.STRATEGY_DIRECT
+                draftBypass = false
+            }
+            HotspotConfig.PRESET_OOB -> {
+                draftStrategy = HotspotConfig.STRATEGY_OOB
+                draftBypass = true
+            }
+            HotspotConfig.PRESET_SMART_AUTO -> {
+                draftStrategy = HotspotConfig.STRATEGY_SMART_AUTO_OOB
+                draftBypass = true
+            }
+            else -> return
+        }
         strategy.setSelection(draftStrategy); bypass.isChecked = draftBypass
         updateStatus()
+    }
+    private fun isBatteryOptimized(): Boolean {
+        val pm = getSystemService(PowerManager::class.java) ?: return false
+        return !pm.isIgnoringBatteryOptimizations(packageName)
     }
     private fun buildScreen() {
         val dark = settings.theme == 2 || (settings.theme == 0 && resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
@@ -144,6 +168,8 @@ class HotspotActivity : Activity() {
         val home = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (page == 0) View.VISIBLE else View.GONE }; root.addView(home)
         val connection = card(home)
         status = label(connection, "", 21f); details = label(connection, "")
+        stats = label(connection, "", 13f)
+        batteryWarning = label(connection, "", 13f).apply { setTextColor(Color.rgb(217, 119, 6)) }
         error = label(connection, "", 14f)
         action = button(connection, "") {
             if (HotspotService.isActive) startService(Intent(this, HotspotService::class.java).setAction("STOP")) else startSharing()
@@ -152,8 +178,16 @@ class HotspotActivity : Activity() {
         val presetCard = card(home)
         label(presetCard, t("Preset", "Ön ayar"), 19f)
         val initialPreset = HotspotConfig("DIRECT-AL-$draftName", draftPassword, draftBand, draftStrategy, draftBypass).preset
-        preset = spinner(presetCard, arrayOf(t("Default", "Varsayılan"), t("Default + DPI Bypass", "Varsayılan + DPI engel aşma"), t("Custom", "Özel")), initialPreset)
-        label(presetCard, t("Default keeps DPI bypass off. Default + DPI Bypass enables the tested OOB method. Both forward traffic through mobile data. Edit individual methods in Advanced.", "Varsayılan, DPI engel aşmayı kapalı tutar. Varsayılan + DPI engel aşma, test edilmiş OOB yöntemini açar. İkisi de trafiği mobil veriden iletir. Yöntemleri Gelişmiş bölümünden değiştirebilirsiniz."), 13f)
+        preset = spinner(presetCard, arrayOf(
+            t("Default", "Varsayılan"),
+            t("Default + DPI Bypass", "Varsayılan + DPI engel aşma"),
+            t("Smart Auto-Bypass (OOB on block)", "Akıllı Otomatik Engel Aşma (engelde OOB)"),
+            t("Custom", "Özel")
+        ), initialPreset)
+        label(presetCard, t(
+            "Default keeps DPI bypass off. Default + DPI Bypass uses OOB on all TCP traffic. Smart Auto-Bypass connects directly first and enables OOB automatically on blocked connections.",
+            "Varsayılan, DPI engel aşmayı kapalı tutar. Varsayılan + DPI engel aşma tüm TCP trafiğinde OOB kullanır. Akıllı Otomatik Engel Aşma önce doğrudan bağlanır, engelli bağlantılarda OOB'yi otomatik açar."
+        ), 13f)
         button(presetCard, t("Save preset for next start", "Ön ayarı sonraki başlatma için kaydet")) {
             if (saveSettings()) toast(t("Saved. Stop and start the hotspot to apply connection changes.", "Kaydedildi. Bağlantı değişikliklerini uygulamak için erişim noktasını durdurup başlatın."))
         }
@@ -180,15 +214,31 @@ class HotspotActivity : Activity() {
             setOnCheckedChangeListener { _, show -> advancedVisible = show; advanced.visibility = if (show) View.VISIBLE else View.GONE }
         }); hotspot.addView(advanced)
         label(advanced, t("Bypass method", "Engel aşma yöntemi"))
-        strategy = spinner(advanced, arrayOf(t("Disorder", "Sıra bozma"), t("Split", "Bölme"), t("Direct", "Doğrudan"), t("Disorder + TLS split", "Sıra bozma + TLS bölme"), t("Split + TLS split", "Bölme + TLS bölme"), t("SNI split", "SNI bölme"), t("SNI disorder", "SNI sıra bozma"), t("Fake packet • TTL 3", "Sahte paket • TTL 3"), t("OOB split • tested", "OOB bölme • test edildi"), t("Reverse OOB split", "Ters OOB bölme"), t("Fake packet • TTL 8", "Sahte paket • TTL 8"), t("TLS record split", "TLS kaydı bölme"), t("Multiple splits", "Çoklu bölme")), draftStrategy)
-        label(advanced, t("OOB is the working default. Other methods are experiments and may cause stalls. HTTPS certificates remain verified.", "OOB çalışan varsayılandır. Diğer yöntemler deneyseldir ve takılmalara yol açabilir. HTTPS sertifikaları doğrulanmaya devam eder."), 13f)
+        strategy = spinner(advanced, arrayOf(
+            t("Disorder", "Sıra bozma"),
+            t("Split", "Bölme"),
+            t("Direct", "Doğrudan"),
+            t("Disorder + TLS split", "Sıra bozma + TLS bölme"),
+            t("Split + TLS split", "Bölme + TLS bölme"),
+            t("SNI split", "SNI bölme"),
+            t("SNI disorder", "SNI sıra bozma"),
+            t("Fake packet • TTL 3", "Sahte paket • TTL 3"),
+            t("OOB split • tested", "OOB bölme • test edildi"),
+            t("Reverse OOB split", "Ters OOB bölme"),
+            t("Fake packet • TTL 8", "Sahte paket • TTL 8"),
+            t("TLS record split", "TLS kaydı bölme"),
+            t("Multiple splits", "Çoklu bölme"),
+            t("Smart Auto OOB • bypass only when blocked", "Akıllı Otomatik OOB • yalnızca engelde aş"),
+            t("OOB + UDP fake • experimental voice/QUIC", "OOB + UDP sahte • deneysel ses/QUIC")
+        ), draftStrategy)
+        label(advanced, t("OOB and Smart Auto OOB are recommended when bypass is needed. Other methods are experiments and may cause stalls. HTTPS certificates remain verified.", "Engel aşma gerektiğinde OOB ve Akıllı Otomatik OOB önerilir. Diğer yöntemler deneyseldir ve takılmalara yol açabilir. HTTPS sertifikaları doğrulanmaya devam eder."), 13f)
         label(advanced, t("Connection mode", "Bağlantı modu"))
         mode = spinner(advanced, arrayOf(t("Wi-Fi hotspot • normal use", "Wi-Fi erişim noktası • normal kullanım"), t("USB debugging • TCP test only", "USB hata ayıklama • yalnızca TCP testi"), t("Existing group • diagnostic", "Mevcut grup • tanılama")), draftMode)
         label(advanced, t("USB here is an ADB diagnostic, not a complete USB sharing feature. IPv6 is configured on the PC and needs actual cellular support.", "Buradaki USB bir ADB tanılamasıdır; tam USB paylaşımı değildir. IPv6 PC'de ayarlanır ve gerçek mobil ağ desteği gerektirir."), 13f)
         pending = label(root, "", 14f)
         button(settingsPage, t("Save for next start", "Sonraki başlatma için kaydet")) { if (saveSettings()) toast(t("Saved. Applies on the next hotspot start.", "Kaydedildi. Sonraki erişim noktası başlatmasında uygulanır.")) }
         button(settingsPage, t("Discard unsaved edits", "Kaydedilmemiş değişiklikleri iptal et")) { loadSaved(); buildScreen() }
-        button(settingsPage, t("Restore default tuning (draft)", "Varsayılan ayarları geri yükle (taslak)")) { captureDraft(); draftBand = 0; draftStrategy = 2; draftBypass = false; draftMode = 0; buildScreen() }
+        button(settingsPage, t("Restore default tuning (draft)", "Varsayılan ayarları geri yükle (taslak)")) { captureDraft(); draftBand = 0; draftStrategy = HotspotConfig.STRATEGY_DIRECT; draftBypass = false; draftMode = 0; buildScreen() }
         val appearance = card(settingsPage)
         label(appearance, t("Appearance • applies immediately", "Görünüm • hemen uygulanır"), 19f)
         val theme = spinner(appearance, arrayOf(t("System theme", "Sistem teması"), t("Light", "Açık"), t("Dark", "Koyu")), settings.theme)
@@ -204,11 +254,15 @@ class HotspotActivity : Activity() {
         label(help, t("The phone opens cellular TCP/UDP connections for PC traffic. The Windows app creates a temporary network adapter and sends supported app traffic to this phone. No remote VPN server is used. Stop the PC client before joining GSBWIFI or eduroam.", "Telefon, PC trafiği için mobil ağda TCP/UDP bağlantıları açar. Windows uygulaması geçici bir ağ bağdaştırıcısı oluşturur ve desteklenen uygulama trafiğini bu telefona gönderir. Uzak VPN sunucusu kullanılmaz. GSBWIFI veya eduroam'a bağlanmadan önce PC istemcisini durdurun."))
         label(help, t("1. Enable mobile data and Wi-Fi; stop PdaNet sharing.\n2. Start this hotspot.\n3. Join the displayed Wi-Fi on the PC.\n4. Open AkisLink on the PC and click Connect.\n5. Use Check connection on the PC to verify internet.", "1. Mobil veriyi ve Wi-Fi'ı açın; PdaNet paylaşımını durdurun.\n2. Bu erişim noktasını başlatın.\n3. PC'den gösterilen Wi-Fi'a bağlanın.\n4. PC'de AkisLink'ı açıp Bağlan'a tıklayın.\n5. İnterneti doğrulamak için PC'de Bağlantıyı kontrol et'i kullanın."))
         label(help, t("DNS looks up website addresses; public DoH avoids the provider's DNS. Bypass changes selected connection behavior to help reach blocked sites. Neither guarantees every app works. Carrier sharing allowance is still unverified; local traffic totals are not billing counters. Mobile congestion, NAT and signal still affect games and calls.", "DNS web sitesi adreslerini bulur; genel DoH operatör DNS'ini kullanmaz. Engel aşma, engelli sitelere ulaşmak için seçili bağlantı davranışlarını değiştirir. Hiçbiri her uygulamanın çalışacağını garanti etmez. Operatör paylaşım kotası hâlâ doğrulanmadı; yerel trafik toplamları faturalama sayaçları değildir. Mobil yoğunluk, NAT ve sinyal oyunları ve aramaları etkilemeye devam eder."))
-        label(help, t("Wi-Fi band affects the local link. IPv6 helps only when supported by mobile internet; keep the PC default IPv4 if unsure. General ICMP/inbound/multicast forwarding is not provided. Low-latency and battery presets are deferred until measured.", "Wi-Fi bandı yerel bağlantıyı etkiler. IPv6 yalnızca mobil internette destekleniyorsa yararlıdır; emin değilseniz PC'nin IPv4 varsayılanını koruyun. Genel ICMP/gelen bağlantı/çok noktaya yayın iletimi sunulmaz. Düşük gecikme ve pil ön ayarları ölçüm yapılana kadar ertelendi."))
+        label(help, t("Wi-Fi band affects the local link. IPv6 helps only when supported by mobile internet; keep the PC default IPv4 if unsure. General ICMP/inbound/multicast forwarding is not provided.", "Wi-Fi bandı yerel bağlantıyı etkiler. IPv6 yalnızca mobil internette destekleniyorsa yararlıdır; emin değilseniz PC'nin IPv4 varsayılanını koruyun. Genel ICMP/gelen bağlantı/çok noktaya yayın iletimi sunulmaz."))
         val diagnosticCard = card(helpPage)
         label(diagnosticCard, t("Diagnostics", "Tanılama"), 19f); diagnostics = label(diagnosticCard, "", 13f)
         button(diagnosticCard, t("Copy redacted diagnostics", "Gizli bilgiler çıkarılmış tanılamayı kopyala")) { copy(t("Diagnostics", "Tanılama"), diagnosticReport()) }
-        button(diagnosticCard, t("Open app permissions / battery settings", "Uygulama izinlerini / pil ayarlarını aç")) { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))) }
+        button(diagnosticCard, t("Open battery optimization settings", "Pil optimizasyonu ayarlarını aç")) {
+            runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                .onFailure { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))) }
+        }
+        button(diagnosticCard, t("Open app permissions / battery settings", "Uygulama izinlerini / pil ayarlarını aç")) { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))) }
         label(diagnosticCard, "AkisLink ${BuildConfig.VERSION_NAME}", 13f)
         button(home, t("Copy current Wi-Fi password", "Mevcut Wi-Fi parolasını kopyala")) {
             copy(t("Hotspot password", "Erişim noktası parolası"), if (HotspotService.isActive) HotspotService.hotspotPassword.ifEmpty { settings.password } else settings.password, true)
@@ -228,9 +282,11 @@ class HotspotActivity : Activity() {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { preset.setSelection(draft().preset); updateStatus() }
         }
+        lastDiagnosticsText = ""
         scroll = ScrollView(this).apply { addView(root) }; setContentView(scroll); updateStatus()
     }
     private fun updateStatus() {
+        HotspotService.refreshStats()
         val session = HotspotService.sessionState
         status.text = HotspotText.phase(settings.language, session.phase)
         action.text = if (HotspotService.isActive) t("Stop hotspot", "Erişim noktasını durdur") else t("Start hotspot", "Erişim noktasını başlat")
@@ -238,6 +294,25 @@ class HotspotActivity : Activity() {
         details.text = if (HotspotService.isActive) {
             "${HotspotService.hotspotName}\n" + t("Join this network on the PC, then click Connect there.", "PC'den bu ağa bağlanın, ardından orada Bağlan'a tıklayın.")
         } else t("Start sharing, join its Wi-Fi on the PC, then connect in the Windows app.", "Paylaşımı başlatın, PC'den Wi-Fi ağına katılın ve Windows uygulamasından bağlanın.")
+        if (HotspotService.isActive) {
+            val freqText = if (HotspotService.actualFrequency > 0) "${HotspotService.actualFrequency} MHz" else t("pending", "bekleniyor")
+            stats.visibility = View.VISIBLE
+            stats.text = t(
+                "Devices: ${HotspotService.connectedClients} • Band: $freqText • Session: ↓ ${HotspotConfig.formatBytes(HotspotService.sessionRxBytes)} ↑ ${HotspotConfig.formatBytes(HotspotService.sessionTxBytes)}",
+                "Cihaz: ${HotspotService.connectedClients} • Bant: $freqText • Oturum: ↓ ${HotspotConfig.formatBytes(HotspotService.sessionRxBytes)} ↑ ${HotspotConfig.formatBytes(HotspotService.sessionTxBytes)}"
+            )
+        } else {
+            stats.visibility = View.GONE
+        }
+        if (isBatteryOptimized()) {
+            batteryWarning.visibility = View.VISIBLE
+            batteryWarning.text = t(
+                "Battery optimization is enabled for AkisLink. For screen-off stability, set Battery to Unrestricted in Help → Battery settings.",
+                "AkisLink için pil optimizasyonu açık. Ekran kapalıyken kararlılık için Yardım → Pil ayarlarından Kısıtlanmamış seçin."
+            )
+        } else {
+            batteryWarning.visibility = View.GONE
+        }
         if (session.error.isNotEmpty()) error.text = "[${session.error}] ${HotspotText.error(settings.language, session.error)}"
         else if (!HotspotService.isActive) error.text = ""
         val saved = settings.config
@@ -246,13 +321,19 @@ class HotspotActivity : Activity() {
             HotspotService.isActive && HotspotService.appliedConfig != saved -> t("Saved • pending restart. Current sharing still uses previous settings.", "Kaydedildi • yeniden başlatma bekleniyor. Mevcut paylaşım önceki ayarları kullanıyor.")
             else -> t("Connection settings apply on hotspot start. Language and appearance change immediately.", "Bağlantı ayarları erişim noktası başlatılırken uygulanır. Dil ve görünüm hemen değişir.")
         }
-        diagnostics.text = diagnosticReport()
+        val report = diagnosticReport()
+        if (report != lastDiagnosticsText) {
+            diagnostics.text = report
+            lastDiagnosticsText = report
+        }
     }
     private fun diagnosticReport(): String {
         val session = HotspotService.sessionState
         val frequency = HotspotService.actualFrequency
         return "AkisLink ${BuildConfig.VERSION_NAME}\n${HotspotText.phase(settings.language, session.phase)}\n" +
             t("Actual Wi-Fi frequency: ", "Gerçek Wi-Fi frekansı: ") + (if (frequency > 0) "$frequency MHz" else t("unknown", "bilinmiyor")) + "\n" +
+            t("Connected devices: ", "Bağlı cihazlar: ") + "${HotspotService.connectedClients}\n" +
+            t("Battery unrestricted: ", "Pil kısıtlamasız: ") + (if (!isBatteryOptimized()) t("yes", "evet") else t("no", "hayır")) + "\n" +
             t("Cellular IPv6 address detected (reachability not verified): ", "Mobil IPv6 adresi algılandı (erişilebilirlik doğrulanmadı): ") +
             (if (HotspotService.mobileIpv6Available) t("yes", "evet") else t("no", "hayır")) + "\n" +
             t("Carrier accounting: unverified", "Operatör kota hesaplaması: doğrulanmadı") + "\n" +
@@ -302,7 +383,8 @@ class HotspotActivity : Activity() {
         try {
             startForegroundService(Intent(this, HotspotService::class.java).setAction("START")
                 .putExtra("usb", mode.selectedItemPosition == 1).putExtra("borrow_group", mode.selectedItemPosition == 2)
-                .putExtra("strategy", if (bypass.isChecked) strategy.selectedItemPosition else 2)
+                .putExtra("strategy", if (bypass.isChecked) strategy.selectedItemPosition else HotspotConfig.STRATEGY_DIRECT)
+                .putExtra("bypass", bypass.isChecked)
                 .putExtra("test_udp", BuildConfig.DEBUG && intent.getBooleanExtra("test_udp", false)))
         } catch (e: Exception) { error.text = HotspotText.error(settings.language, "ENGINE_START"); toast(error.text.toString()) }
     }
