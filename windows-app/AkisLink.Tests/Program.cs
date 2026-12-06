@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -14,9 +15,15 @@ internal static class Program
 {
     private static int _passed;
     private static int _failed;
+    private static string? _singBoxPath;
 
-    private static async Task<int> Main()
+    private static async Task<int> Main(string[] args)
     {
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i].Equals("--check-singbox", StringComparison.OrdinalIgnoreCase))
+                _singBoxPath = args[i + 1];
+        }
         Run("SettingsStore validation and normalization", TestSettingsStore);
         Run("SingBoxConfigBuilder Wi-Fi + DataSaver + BypassApps + Custom Hostname DoH", TestSingBoxWifiConfig);
         Run("SingBoxConfigBuilder USB udp_over_tcp v2 + Custom IP DoH + IPv6 + QUIC", TestSingBoxUsbConfig);
@@ -68,6 +75,34 @@ internal static class Program
     private static void Assert(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static void VerifyWithSingBox(string json, string label)
+    {
+        if (string.IsNullOrWhiteSpace(_singBoxPath) || !File.Exists(_singBoxPath)) return;
+        string tmp = Path.Combine(Path.GetTempPath(), $"akislink-sb-{label}-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(tmp, json, new UTF8Encoding(false));
+            var psi = new ProcessStartInfo(_singBoxPath, $"check -c \"{tmp}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using var p = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start sing-box");
+            string stdout = p.StandardOutput.ReadToEnd();
+            string stderr = p.StandardError.ReadToEnd();
+            p.WaitForExit(10000);
+            string combined = (stdout + "\n" + stderr).Trim();
+            Assert(p.ExitCode == 0, $"sing-box check ({label}) failed ({p.ExitCode}): {combined}");
+            Assert(!combined.Contains("deprecated", StringComparison.OrdinalIgnoreCase), $"sing-box check ({label}) emitted deprecation warning: {combined}");
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
     }
 
     private static void TestSettingsStore()
@@ -122,6 +157,7 @@ internal static class Program
         };
 
         var built = SingBoxConfigBuilder.Build(settings, "Wi-Fi 2", fixedApiPort: 19999, fixedApiSecret: "deadbeef");
+        VerifyWithSingBox(built.Json, "wifi-custom-doh");
         using var doc = JsonDocument.Parse(built.Json);
         var root = doc.RootElement;
 
@@ -160,6 +196,7 @@ internal static class Program
         };
 
         var built = SingBoxConfigBuilder.Build(settings, "Wi-Fi", fixedApiPort: 18888, fixedApiSecret: "abc123");
+        VerifyWithSingBox(built.Json, "usb-adb-uot");
         using var doc = JsonDocument.Parse(built.Json);
         var root = doc.RootElement;
 
@@ -195,13 +232,18 @@ internal static class Program
         };
 
         var built = SingBoxConfigBuilder.Build(settings, "Wi-Fi", fixedApiPort: 17777, fixedApiSecret: "sec123");
+        VerifyWithSingBox(built.Json, "splitwire-include-blockads");
         using var doc = JsonDocument.Parse(built.Json);
         var root = doc.RootElement;
 
-        // Perf & NAT tuning assertions
+        // Perf & NAT tuning assertions (no deprecated independent_cache in sing-box 1.14+)
         var dns = root.GetProperty("dns");
-        Assert(dns.GetProperty("independent_cache").GetBoolean(), "DNS independent_cache must be enabled");
+        Assert(!dns.TryGetProperty("independent_cache", out _), "independent_cache is deprecated in sing-box 1.14+ and must be omitted");
         Assert(dns.GetProperty("servers")[0].GetProperty("server").GetString() == "94.140.14.14", "BlockAds should auto-select AdGuard DNS");
+
+        // Verify ProcessNative.IsProcessAlive works via PROCESS_QUERY_LIMITED_INFORMATION
+        Assert(ProcessNative.IsProcessAlive(Environment.ProcessId), "Current process should report alive");
+        Assert(!ProcessNative.IsProcessAlive(9999999), "Invalid PID should report not alive");
 
         var tun = root.GetProperty("inbounds")[0];
         Assert(tun.GetProperty("stack").GetString() == "gvisor", "TunStack gvisor mismatch");
@@ -235,6 +277,7 @@ internal static class Program
             BypassLan = true
         };
         var built = SingBoxConfigBuilder.Build(settings, "Ethernet 3", fixedApiPort: 16666, fixedApiSecret: "rndissec", serverOverride: "192.168.42.129");
+        VerifyWithSingBox(built.Json, "usb-rndis");
         using var doc = JsonDocument.Parse(built.Json);
         var root = doc.RootElement;
         var phoneOut = root.GetProperty("outbounds")[0];

@@ -551,7 +551,10 @@ public partial class MainWindow : Window
         }
         else if (liveStatus != null)
         {
-            _active = liveStatus.Phase == "ROUTING_READY" && IsEngineRunning(liveStatus.EnginePid);
+            // When connected to Background Service over Named Pipe, the service itself verifies _singBox live state.
+            // In portable UAC mode, use PROCESS_QUERY_LIMITED_INFORMATION so non-elevated UI can inspect elevated sing-box.exe.
+            bool engineAlive = _serviceAvailable || IsEngineRunning(liveStatus.EnginePid);
+            _active = liveStatus.Phase == "ROUTING_READY" && engineAlive;
             _pending = liveStatus.Phase is "STARTING" or "WAIT_WIFI" or "WAIT_USB";
             _appliedFingerprint = liveStatus.AppliedFingerprint ?? "";
             _apiPort = liveStatus.ApiPort;
@@ -826,19 +829,8 @@ public partial class MainWindow : Window
         }
     }
 
-    private static bool IsEngineRunning(int pid)
-    {
-        if (pid <= 0) return false;
-        try
-        {
-            using var p = Process.GetProcessById(pid);
-            return !p.HasExited && p.ProcessName.Equals("sing-box", StringComparison.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    private static bool IsEngineRunning(int pid) =>
+        ProcessNative.IsProcessAlive(pid, "sing-box");
 
     private void UpdateUiState(string sessionTotal = "")
     {
@@ -1032,6 +1024,8 @@ public partial class MainWindow : Window
         {
             string stopFile = Path.Combine(_runtimeDir, "native-stop-request");
             if (File.Exists(stopFile)) File.Delete(stopFile);
+            string staleStatus = Path.Combine(_runtimeDir, "native-session.json");
+            if (File.Exists(staleStatus)) File.Delete(staleStatus);
             var psi = new ProcessStartInfo(serviceExe, $"--worker \"{_settingsPath}\"")
             {
                 UseShellExecute = true,

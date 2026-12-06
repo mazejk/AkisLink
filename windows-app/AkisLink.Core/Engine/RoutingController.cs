@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -26,7 +27,18 @@ public sealed class RoutingController : IDisposable
 
     public SessionStatus CurrentStatus
     {
-        get { lock (_gate) return CloneStatus(_status); }
+        get
+        {
+            lock (_gate)
+            {
+                var snap = CloneStatus(_status);
+                if (snap.Phase == "ROUTING_READY" && (_singBox == null || _singBox.HasExited))
+                {
+                    snap.Phase = "STOPPED";
+                }
+                return snap;
+            }
+        }
     }
 
     public string? FindSingBoxPath()
@@ -183,7 +195,11 @@ public sealed class RoutingController : IDisposable
                 return;
             }
 
-            var built = SingBoxConfigBuilder.Build(settings, resolvedAdapter, serverOverride: serverOverride);
+            // Clean up any orphaned AkisLink sing-box.exe from an earlier crashed session and pick a free TUN name.
+            await CleanupOrphanedSingBoxAsync(singBoxPath, ct).ConfigureAwait(false);
+            string tunName = PickAvailableTunName();
+
+            var built = SingBoxConfigBuilder.Build(settings, resolvedAdapter, serverOverride: serverOverride, tunInterfaceName: tunName);
             string configPath = Path.Combine(_runtimeDirectory, "hotspot.json");
             ProcessNative.SaveTextAtomic(configPath, built.Json);
 
@@ -281,6 +297,54 @@ public sealed class RoutingController : IDisposable
                 try { await AdbHelper.RunAsync(adbPath, $"forward --remove tcp:{settings.Port}", CancellationToken.None).ConfigureAwait(false); } catch { }
             }
         }
+    }
+
+    private static async Task CleanupOrphanedSingBoxAsync(string singBoxPath, CancellationToken ct)
+    {
+        bool killedAny = false;
+        try
+        {
+            string fullTarget = Path.GetFullPath(singBoxPath);
+            foreach (var proc in Process.GetProcessesByName("sing-box"))
+            {
+                try
+                {
+                    string? img = ProcessNative.GetProcessImagePath(proc.Id);
+                    if (img != null && Path.GetFullPath(img).Equals(fullTarget, StringComparison.OrdinalIgnoreCase))
+                    {
+                        proc.Kill(entireProcessTree: true);
+                        try { await proc.WaitForExitAsync(ct).ConfigureAwait(false); } catch { }
+                        killedAny = true;
+                    }
+                }
+                catch { }
+                finally { proc.Dispose(); }
+            }
+        }
+        catch { }
+
+        if (killedAny)
+        {
+            await Task.Delay(500, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static string PickAvailableTunName()
+    {
+        try
+        {
+            var existing = new HashSet<string>(
+                NetworkInterface.GetAllNetworkInterfaces().Select(n => n.Name),
+                StringComparer.OrdinalIgnoreCase);
+            if (!existing.Contains("AkisLinkHotspot")) return "AkisLinkHotspot";
+            for (int i = 2; i <= 16; i++)
+            {
+                string candidate = $"AkisLinkHotspot{i}";
+                if (!existing.Contains(candidate)) return candidate;
+            }
+        }
+        catch { }
+        return $"AkisLink_{Guid.NewGuid().ToString("N")[..6]}";
     }
 
     private static WifiInterfaceStatus? FindConnectedHotspot(string expectedSsid, string preferredAlias)

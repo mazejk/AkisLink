@@ -254,7 +254,7 @@ $config = [ordered]@{
     outbounds = @($outbounds)
     route = @{
         rules=@($routeRules)
-        final='phone'; auto_detect_interface=$true
+        final='phone'; auto_detect_interface=$true; default_domain_resolver='mobile-dns'
     }
     experimental = @{
         clash_api = @{

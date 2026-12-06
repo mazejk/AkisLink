@@ -38,7 +38,7 @@ public static class SingBoxConfigBuilder
         return (port, secret);
     }
 
-    public static GeneratedSingBoxConfig Build(AppSettings settings, string resolvedWifiAdapter, int? fixedApiPort = null, string? fixedApiSecret = null, string? serverOverride = null)
+    public static GeneratedSingBoxConfig Build(AppSettings settings, string resolvedWifiAdapter, int? fixedApiPort = null, string? fixedApiSecret = null, string? serverOverride = null, string tunInterfaceName = "AkisLinkHotspot")
     {
         bool isUsbAdb = string.Equals(settings.ConnectionMode, "usb", StringComparison.OrdinalIgnoreCase);
         bool isUsbRndis = string.Equals(settings.ConnectionMode, "usb_rndis", StringComparison.OrdinalIgnoreCase);
@@ -135,6 +135,8 @@ public static class SingBoxConfigBuilder
 
         string stack = settings.TunStack is "gvisor" or "system" ? settings.TunStack : "mixed";
 
+        string safeTunName = string.IsNullOrWhiteSpace(tunInterfaceName) ? "AkisLinkHotspot" : tunInterfaceName.Trim();
+
         var config = new Dictionary<string, object>
         {
             ["log"] = new Dictionary<string, object> { ["level"] = "warn", ["timestamp"] = true },
@@ -142,8 +144,7 @@ public static class SingBoxConfigBuilder
             {
                 ["servers"] = dnsServers,
                 ["final"] = "mobile-dns",
-                ["strategy"] = settings.EnableIPv6 ? "prefer_ipv4" : "ipv4_only",
-                ["independent_cache"] = true
+                ["strategy"] = settings.EnableIPv6 ? "prefer_ipv4" : "ipv4_only"
             },
             ["inbounds"] = new object[]
             {
@@ -151,7 +152,7 @@ public static class SingBoxConfigBuilder
                 {
                     ["type"] = "tun",
                     ["tag"] = "pc",
-                    ["interface_name"] = "AkisLinkHotspot",
+                    ["interface_name"] = safeTunName,
                     ["address"] = new[] { "172.28.239.1/30", "fdfe:dcba:9876::1/126" },
                     ["mtu"] = settings.Mtu,
                     ["auto_route"] = true,
@@ -167,7 +168,8 @@ public static class SingBoxConfigBuilder
             {
                 ["rules"] = rules,
                 ["final"] = includeOnly ? "direct" : "phone",
-                ["auto_detect_interface"] = true
+                ["auto_detect_interface"] = true,
+                ["default_domain_resolver"] = "mobile-dns"
             },
             ["experimental"] = new Dictionary<string, object>
             {
