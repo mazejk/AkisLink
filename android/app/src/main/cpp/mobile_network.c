@@ -14,6 +14,10 @@ void splitwire_set_mobile_network(net_handle_t handle) {
     atomic_store_explicit(&splitwire_network, handle, memory_order_release);
 }
 
+int splitwire_get_use_default_route(void) {
+    return atomic_load_explicit(&splitwire_use_default_route, memory_order_acquire);
+}
+
 void splitwire_set_use_default_route(int enable) {
     atomic_store_explicit(&splitwire_use_default_route, enable ? 1 : 0, memory_order_release);
 }

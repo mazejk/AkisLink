@@ -48,6 +48,7 @@ class HotspotActivity : Activity() {
     private lateinit var details: TextView
     private lateinit var stats: TextView
     private lateinit var batteryWarning: TextView
+    private lateinit var batteryFixBtn: Button
     private lateinit var pending: TextView
     private lateinit var error: TextView
     private lateinit var diagnostics: TextView
@@ -664,6 +665,12 @@ class HotspotActivity : Activity() {
         status = label(connection, "", 21f).apply { setTypeface(null, Typeface.BOLD) }; details = label(connection, "")
         stats = label(connection, "", 13f, muted = true)
         batteryWarning = label(connection, "", 13f).apply { setTextColor(Color.rgb(217, 119, 6)) }
+        batteryFixBtn = button(connection, t("Fix screen-off stability (Unrestricted battery)", "Ekran kapalı kararlılığını düzelt (Kısıtlanmamış pil)")) {
+            runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                .onFailure {
+                    runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))) }
+                }
+        }
         error = label(connection, "", 14f).apply { setTextColor(Color.rgb(239, 108, 92)) }
         action = button(connection, "", primary = true) {
             if (HotspotService.isActive) startService(Intent(this, HotspotService::class.java).setAction("STOP")) else startSharing()
@@ -956,22 +963,39 @@ class HotspotActivity : Activity() {
                     t("Devices: ${HotspotService.connectedClients}$namesSuffix • Band: $freqText", "Cihaz: ${HotspotService.connectedClients}$namesSuffix • Bant: $freqText")
                 }
             }
+            val bypassLabel = if (HotspotService.liveBypassEnabled) {
+                val pName = profiles[HotspotService.liveStrategy.coerceIn(0, profiles.lastIndex)]
+                t("Bypass: $pName", "Engel Aşma: $pName")
+            } else {
+                t("Direct", "Doğrudan")
+            }
+            val speedText = if (HotspotService.isUsbMode) {
+                "↓ ${HotspotConfig.formatBytes(HotspotService.currentRxBps)}/s ↑ ${HotspotConfig.formatBytes(HotspotService.currentTxBps)}/s"
+            } else {
+                "⚡ ${HotspotConfig.formatBytes(HotspotService.currentTotalBps)}/s"
+            }
+            val uptimePart = if (HotspotService.sessionStartMs > 0L) {
+                val sec = ((SystemClock.elapsedRealtime() - HotspotService.sessionStartMs) / 1000L).coerceAtLeast(0L)
+                String.format(java.util.Locale.US, " • %02d:%02d:%02d", sec / 3600L, (sec % 3600L) / 60L, sec % 60L)
+            } else ""
             stats.visibility = View.VISIBLE
-            stats.text = "$linkText • " + t(
-                "Session: ↓ ${HotspotConfig.formatBytes(HotspotService.sessionRxBytes)} ↑ ${HotspotConfig.formatBytes(HotspotService.sessionTxBytes)}",
-                "Oturum: ↓ ${HotspotConfig.formatBytes(HotspotService.sessionRxBytes)} ↑ ${HotspotConfig.formatBytes(HotspotService.sessionTxBytes)}"
+            stats.text = "$linkText • $bypassLabel\n$speedText • " + t(
+                "Total: ${HotspotConfig.formatBytes(HotspotService.effectiveSessionBytes)}$uptimePart",
+                "Toplam: ${HotspotConfig.formatBytes(HotspotService.effectiveSessionBytes)}$uptimePart"
             )
         } else {
             stats.visibility = View.GONE
         }
         if (isBatteryOptimized()) {
             batteryWarning.visibility = View.VISIBLE
+            batteryFixBtn.visibility = View.VISIBLE
             batteryWarning.text = t(
-                "Battery optimization is enabled for AkisLink. For screen-off stability, set Battery to Unrestricted in Help → Battery settings.",
-                "AkisLink için pil optimizasyonu açık. Ekran kapalıyken kararlılık için Yardım → Pil ayarlarından Kısıtlanmamış seçin."
+                "Battery optimization is enabled for AkisLink. Set Battery to Unrestricted to prevent screen-off drops.",
+                "AkisLink için pil optimizasyonu açık. Ekran kapalıyken kopmaları önlemek için Pil'i Kısıtlanmamış yapın."
             )
         } else {
             batteryWarning.visibility = View.GONE
+            batteryFixBtn.visibility = View.GONE
         }
         if (session.error.isNotEmpty()) error.text = "[${session.error}] ${HotspotText.error(settings.language, session.error)}"
         else if (!HotspotService.isActive) error.text = ""

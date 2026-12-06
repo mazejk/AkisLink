@@ -8,6 +8,7 @@
 #include <string.h>
 #include <signal.h>
 #include <assert.h>
+#include <time.h>
 
 #include "params.h"
 #include "conev.h"
@@ -117,9 +118,53 @@ static inline int nb_socket(int domain, int type)
 }
 
 
+#define DNS_CACHE_SIZE 64
+#define DNS_CACHE_TTL_SEC 60
+
+struct dns_cache_entry {
+    char host[256];
+    int host_len;
+    int ipv6;
+#ifdef SPLITWIRE_MOBILE
+    net_handle_t net_handle;
+    int use_default_route;
+#endif
+    time_t expires_at;
+    struct sockaddr_ina addr;
+};
+
+static struct dns_cache_entry dns_cache[DNS_CACHE_SIZE];
+static int dns_cache_cursor = 0;
+
+static void dns_cache_clear(void)
+{
+    memset(dns_cache, 0, sizeof(dns_cache));
+    dns_cache_cursor = 0;
+}
+
 int resolve(char *host, int len, 
         struct sockaddr_ina *addr, int type) 
 {
+    time_t now = time(0);
+    int want_ipv6 = params.ipv6 ? 1 : 0;
+#ifdef SPLITWIRE_MOBILE
+    net_handle_t cur_net = splitwire_get_mobile_network();
+    int cur_def = splitwire_get_use_default_route();
+#endif
+    if (len > 0 && len < 256) {
+        for (int i = 0; i < DNS_CACHE_SIZE; i++) {
+            struct dns_cache_entry *e = &dns_cache[i];
+            if (e->host_len == len && e->ipv6 == want_ipv6 && e->expires_at > now
+#ifdef SPLITWIRE_MOBILE
+                    && e->net_handle == cur_net && e->use_default_route == cur_def
+#endif
+                    && memcmp(e->host, host, (size_t)len) == 0) {
+                *addr = e->addr;
+                return 0;
+            }
+        }
+    }
+
     struct addrinfo hints = {0}, *res = 0;
     
     hints.ai_socktype = type;
@@ -138,6 +183,7 @@ int resolve(char *host, int len,
         host[len] = rchar;
         return -1;
     }
+    memset(addr, 0, sizeof(*addr));
     if (res->ai_addr->sa_family == AF_INET6)
         addr->in6 = *(struct sockaddr_in6 *)res->ai_addr;
     else
@@ -145,6 +191,21 @@ int resolve(char *host, int len,
     freeaddrinfo(res);
     
     host[len] = rchar;
+
+    if (len > 0 && len < 256) {
+        struct dns_cache_entry *slot = &dns_cache[dns_cache_cursor];
+        dns_cache_cursor = (dns_cache_cursor + 1) % DNS_CACHE_SIZE;
+        memcpy(slot->host, host, (size_t)len);
+        slot->host[len] = '\0';
+        slot->host_len = len;
+        slot->ipv6 = want_ipv6;
+#ifdef SPLITWIRE_MOBILE
+        slot->net_handle = cur_net;
+        slot->use_default_route = cur_def;
+#endif
+        slot->expires_at = now + DNS_CACHE_TTL_SEC;
+        slot->addr = *addr;
+    }
     return 0;
 }
 
@@ -395,6 +456,24 @@ int create_conn(struct poolhd *pool,
         close(sfd);
         return -1;
     }
+#ifdef SPLITWIRE_MOBILE
+    int tcp_buf = 262144;
+    (void)setsockopt(sfd, SOL_SOCKET, SO_RCVBUF, (char *)&tcp_buf, sizeof(tcp_buf));
+    (void)setsockopt(sfd, SOL_SOCKET, SO_SNDBUF, (char *)&tcp_buf, sizeof(tcp_buf));
+    (void)setsockopt(sfd, SOL_SOCKET, SO_KEEPALIVE, (char *)&one, sizeof(one));
+#ifdef TCP_KEEPIDLE
+    int keep_idle = 30;
+    (void)setsockopt(sfd, IPPROTO_TCP, TCP_KEEPIDLE, (char *)&keep_idle, sizeof(keep_idle));
+#endif
+#ifdef TCP_KEEPINTVL
+    int keep_intvl = 10;
+    (void)setsockopt(sfd, IPPROTO_TCP, TCP_KEEPINTVL, (char *)&keep_intvl, sizeof(keep_intvl));
+#endif
+#ifdef TCP_KEEPCNT
+    int keep_cnt = 3;
+    (void)setsockopt(sfd, IPPROTO_TCP, TCP_KEEPCNT, (char *)&keep_cnt, sizeof(keep_cnt));
+#endif
+#endif
     int status = connect(sfd, &addr.sa, SA_SIZE(&addr));
     if (status == 0 && params.tfo) {
         LOG(LOG_S, "TFO supported!\n");
@@ -581,6 +660,12 @@ static inline int on_accept(struct poolhd *pool, struct eval *val)
             close(c);
             continue;
         }
+#ifdef SPLITWIRE_MOBILE
+        int client_tcp_buf = 262144;
+        (void)setsockopt(c, SOL_SOCKET, SO_RCVBUF, (char *)&client_tcp_buf, sizeof(client_tcp_buf));
+        (void)setsockopt(c, SOL_SOCKET, SO_SNDBUF, (char *)&client_tcp_buf, sizeof(client_tcp_buf));
+        (void)setsockopt(c, SOL_SOCKET, SO_KEEPALIVE, (char *)&one, sizeof(one));
+#endif
         if (!(rval = add_event(pool, EV_REQUEST, c, POLLIN))) {
             close(c);
             continue;
@@ -894,6 +979,7 @@ void close_conn(struct poolhd *pool, struct eval *val)
 
 int event_loop(int srvfd) 
 {
+    dns_cache_clear();
     size_t bfsize = params.bfsize;
     
     struct poolhd *pool = init_pool(params.max_open * 2 + 1);
