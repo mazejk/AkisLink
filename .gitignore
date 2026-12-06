@@ -9,3 +9,4 @@ releases/
 *.p12
 *.jks
 *.keystore
+*.base64.txt

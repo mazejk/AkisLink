@@ -23,6 +23,6 @@
 ---
 
 **Links**
-- [Latest Release (v3.0.0)](https://github.com/mazejk/AkisLink/releases/latest)
+- [Latest Release (v3.0.1)](https://github.com/mazejk/AkisLink/releases/latest)
 - [Report an Issue](https://github.com/mazejk/AkisLink/issues)
 - [Repository](https://github.com/mazejk/AkisLink)

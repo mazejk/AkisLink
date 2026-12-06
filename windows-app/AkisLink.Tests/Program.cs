@@ -389,6 +389,7 @@ internal static class Program
         Assert(UpdateChecker.CompareVersions("2.0.0-preview.2", "2.0.0-preview.10") < 0, "preview.2 should be older than preview.10");
         Assert(UpdateChecker.CompareVersions("2.0.0-preview.3", "2.0.0") < 0, "prerelease should be older than stable");
         Assert(UpdateChecker.CompareVersions("2.0.0-preview.4", "3.0.0") < 0, "2.0.0-preview.4 should upgrade to 3.0.0");
+        Assert(UpdateChecker.CompareVersions("3.0.0", "3.0.1") < 0, "3.0.0 should upgrade to 3.0.1");
         Assert(UpdateChecker.CompareVersions("2.0.0", "2.0.0") == 0, "equal versions should return 0");
         Assert(UpdateChecker.CompareVersions("2.1.0", "2.0.9") > 0, "2.1.0 should be newer than 2.0.9");
 

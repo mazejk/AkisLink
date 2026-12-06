@@ -598,6 +598,9 @@ ssize_t desync_udp(int sfd, char *buffer, size_t bfsize,
     struct desync_params *dp = &params.dp[dp_c];
     int fa = get_family(dst);
     
+    socklen_t dlen = (dst->sa_family == AF_INET6)
+        ? sizeof(struct sockaddr_in6)
+        : sizeof(struct sockaddr_in);
     if (dp->udp_fake_count != 0) {
         struct packet pkt;
         if (dp->fake_data.data) {
@@ -619,7 +622,7 @@ ssize_t desync_udp(int sfd, char *buffer, size_t bfsize,
         }
         for (int i = 0; i < dp->udp_fake_count; i++) {
             ssize_t len = sendto(sfd, pkt.data, 
-                pkt.size, 0, dst, sizeof(struct sockaddr_in6));
+                pkt.size, 0, dst, dlen);
             if (len < 0) {
                 uniperror("send");
                 return -1;
@@ -629,6 +632,5 @@ ssize_t desync_udp(int sfd, char *buffer, size_t bfsize,
             return -1;
         }
     }
-    return sendto(sfd, buffer, n, 0, 
-        dst, sizeof(struct sockaddr_in6));
+    return sendto(sfd, buffer, n, 0, dst, dlen);
 }

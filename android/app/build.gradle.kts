@@ -68,8 +68,8 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {
-            manifestPlaceholders["appLabel"] = "AkisLink (Dev)"
-            buildConfigField("String", "VERSION_NAME", "\"${defaultConfig.versionName}-debug\"")
+            manifestPlaceholders["appLabel"] = "AkisLink"
+            buildConfigField("String", "VERSION_NAME", "\"${defaultConfig.versionName}\"")
         }
     }
     compileOptions {

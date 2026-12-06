@@ -147,7 +147,7 @@ jobs:
           else
             ./android/gradlew -p android assembleDebug --console=plain --no-daemon
             APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
-            APK_OUT="release-android/AkisLink-${RELEASE_VER}-android-debug.apk"
+            APK_OUT="release-android/AkisLink-${RELEASE_VER}-android.apk"
           fi
           unzip -p "$APK_SRC" lib/arm64-v8a/libbyedpi.so > /tmp/libbyedpi.so
           readelf -lW /tmp/libbyedpi.so | awk '/LOAD/ { if ($NF != "0x4000") exit 1 }'
@@ -217,7 +217,8 @@ jobs:
           3. **Bağlanın:** **Wi-Fi**, **USB Doğrudan (ADB'siz, en hızlı)** veya **USB ADB** seçip bağlanın.
 
           ### Highlights
-          - **English default** across Windows, Android, Setup Wizards, and Windows Installer (with full **Türkçe** support)
+          - **True RFC 1928 Multi-Destination SOCKS5 UDP** in Android ByeDPI — fixes WebRTC packet-loss tests (`packetlosstest.com`), Discord ICE/voice, and multi-server gaming UDP while keeping Full-Cone NAT (`endpoint_independent_nat`) enabled!
+          - **Clean Android App Name** (removed `(Dev)` suffix from CI builds) + English default across Windows, Android, Setup Wizards, and Windows Installer (with full **Türkçe** support)
           - **First-Run Setup Wizard + Simple / Advanced Mode** on both Windows & Android (calm everyday language in Simple Mode; re-runnable wizard anytime from Settings)
           - **Live Android DPI Preset Hot-Swap** — switch bypass presets while sharing without disconnecting Wi-Fi or USB!
           - **8-character readable Wi-Fi passwords**, **Android Sharing Stability Boost** (prioritized forwarding, cellular keep-alive, 1-tap Data Saver shortcut), **Named Profiles & JSON Import/Export**, per-section resets + confirmed Factory Reset

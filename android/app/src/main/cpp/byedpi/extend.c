@@ -415,7 +415,8 @@ ssize_t udp_hook(struct eval *val,
         char *buffer, size_t bfsize, ssize_t n, struct sockaddr_ina *dst)
 {
     if (val->recv_count) {
-        return send(val->fd, buffer, n, 0);
+        socklen_t dlen = SA_SIZE(dst);
+        return sendto(val->fd, buffer, n, 0, &dst->sa, dlen);
     }
     int m = val->attempt;
     if (!m) for (; m < params.dp_count; m++) {

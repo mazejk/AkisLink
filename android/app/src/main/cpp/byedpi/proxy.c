@@ -258,7 +258,7 @@ int s5_get_addr(char *buffer, size_t n,
     size_t o = (r->atp == S_ATP_I4 ? S_SIZE_I4 : 
             (r->atp == S_ATP_ID ? r->id.len + S_SIZE_ID : 
             (r->atp == S_ATP_I6 ? S_SIZE_I6 : 0)));
-    if (n < o)  {
+    if (o == 0 || n < o)  {
         LOG(LOG_E, "ss: bad request\n");
         return -S_ER_GEN;
     }
@@ -468,18 +468,8 @@ int udp_associate(struct poolhd *pool,
         close(ufd);
         return -1;
     }
-    if (dst->in6.sin6_port != 0) {
-        if (socket_mod(ufd, &addr.sa) < 0) {
-            del_event(pool, pair);
-            return -1;
-        }
-        if (connect(ufd, &addr.sa, SA_SIZE(&addr)) < 0) {
-            uniperror("connect");
-            del_event(pool, pair);
-            return -1;
-        }
-        pair->in6 = addr.in6;
-    }
+    // Keep upstream UDP socket unconnected (RFC 1928) so one UDP ASSOCIATE
+    // handles multi-destination WebRTC/ICE/STUN and gaming traffic cleanly.
     if (params.debug) {
         INIT_ADDR_STR((*dst));
         LOG(LOG_S, "udp associate: fd=%d, addr=%s:%d\n", 
@@ -696,11 +686,19 @@ int on_udp_tunnel(struct eval *val, char *buffer, size_t bfsize)
         socklen_t asz = sizeof(addr);
         
         ssize_t n = recvfrom(val->fd, data, data_len, 0, &addr.sa, &asz);
-        if (n < 1) {
-            if (n && get_e() == EAGAIN)
+        if (n < 0) {
+            int err = get_e();
+            if (err == EAGAIN
+#ifdef EWOULDBLOCK
+                || err == EWOULDBLOCK
+#endif
+            )
                 break;
             uniperror("recv udp");
             return -1;
+        }
+        if (n == 0) {
+            continue;
         }
         val->recv_count += n;
         ssize_t ns;
@@ -716,44 +714,63 @@ int on_udp_tunnel(struct eval *val, char *buffer, size_t bfsize)
                 }
                 val->in6 = addr.in6;
             }
-            if (*(data + 2) != 0) { // frag
+            if (n < 3 || *(data + 2) != 0) { // frag
                 continue;
             }
-            int offs = s5_get_addr(data, n, &addr, SOCK_DGRAM);
+            struct sockaddr_ina dst = {0};
+            int offs = s5_get_addr(data, n, &dst, SOCK_DGRAM);
             if (offs < 0) {
                 LOG(LOG_E, "udp parse error\n");
-                return -1;
+                continue;
+            }
+            if (params.baddr.sin6_family == AF_INET6) {
+                map_fix(&dst, 6);
+            }
+            if (params.baddr.sin6_family != dst.sa.sa_family) {
+                continue;
             }
             if (!val->pair->in6.sin6_port) {
-                if (params.baddr.sin6_family == AF_INET6) {
-                    map_fix(&addr, 6);
-                }
-                if (params.baddr.sin6_family != addr.sa.sa_family) {
+                if (socket_mod(val->pair->fd, &dst.sa) < 0) {
                     return -1;
                 }
-                if (socket_mod(val->pair->fd, &addr.sa) < 0) {
-                    return -1;
-                }
-                if (connect(val->pair->fd, &addr.sa, SA_SIZE(&addr)) < 0) {
-                    uniperror("connect");
-                    return -1;
-                }
-                val->pair->in6 = addr.in6;
+                val->pair->in6 = dst.in6;
             }
-            ns = udp_hook(val->pair, data + offs, bfsize - offs, n - offs, 
-                (struct sockaddr_ina *)&val->pair->in6);
+            ns = udp_hook(val->pair, data + offs, bfsize - offs, n - offs, &dst);
         }
         else {
+            if (!val->pair->pair->in6.sin6_port) {
+                continue;
+            }
             map_fix(&addr, 0);
             memset(buffer, 0, S_SIZE_I6);
             
             int offs = s5_set_addr(data, S_SIZE_I6, &addr, 1);
             if (offs < 0 || offs > S_SIZE_I6) {
-                return -1;
+                continue;
             }
             ns = send(val->pair->pair->fd, data - offs, offs + n, 0);
         }
         if (ns < 0) {
+            int err = get_e();
+            if (err == EAGAIN
+#ifdef EWOULDBLOCK
+                || err == EWOULDBLOCK
+#endif
+#ifdef ENETUNREACH
+                || err == ENETUNREACH
+#endif
+#ifdef EHOSTUNREACH
+                || err == EHOSTUNREACH
+#endif
+#ifdef EMSGSIZE
+                || err == EMSGSIZE
+#endif
+#ifdef EACCES
+                || err == EACCES
+#endif
+            ) {
+                continue;
+            }
             uniperror("sendto");
             return -1;
         }
