@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
@@ -24,6 +25,7 @@ public partial class MainWindow : Window
     private readonly bool _smokeTest;
     private readonly string _runtimeDir;
     private readonly string _settingsPath;
+    private readonly string _historyPath;
     private readonly string _versionString;
     private readonly DispatcherTimer _pollTimer;
     private readonly NotifyIcon _trayIcon;
@@ -42,6 +44,7 @@ public partial class MainWindow : Window
     private string _healthCode = "UNKNOWN";
     private string _healthAt = "";
     private string _healthReason = "";
+    private long _healthLatencyMs = -1;
     private bool _healthChecking;
     private string _lastSessionGen = "";
     private string _lastDiagText = "";
@@ -61,6 +64,15 @@ public partial class MainWindow : Window
     private int _autoDetectTick;
     private bool _suppressImmediateSave;
     private string _latestReleaseUrl = "";
+    private bool _proxyModeActive;
+    private string _proxyModeHost = "192.168.49.1";
+    private string? _proxyModeAdbPath;
+    private Guid _proxyModeAdapterGuid;
+    private int _proxyDisconnectStreak;
+    private bool _wasActiveForHistory;
+    private DateTime _trackedSessionStartUtc;
+    private string _trackedSessionMode = "";
+    private long _trackedSessionBytes;
     private Process? _portableWorker;
     private TrayPopupWindow? _trayPopup;
 
@@ -73,7 +85,13 @@ public partial class MainWindow : Window
         _runtimeDir = !string.IsNullOrWhiteSpace(smokeDir) ? smokeDir : SettingsStore.GetRuntimeDirectory(smokeTest);
         Directory.CreateDirectory(_runtimeDir);
         _settingsPath = Path.Combine(_runtimeDir, smokeTest ? "smoke-settings.json" : "user-settings.json");
+        _historyPath = Path.Combine(_runtimeDir, smokeTest ? "smoke-history.json" : "session-history.json");
         _versionString = ReadVersionString();
+        if (!smokeTest)
+        {
+            // Crash-safe recovery: restore Windows proxy if an earlier No-Admin Proxy session ended abruptly.
+            WindowsProxyManager.RestoreIfNeeded(_runtimeDir);
+        }
 
         var (loaded, warn) = smokeTest ? (SettingsStore.CreateDefaults(), false) : SettingsStore.Load(_settingsPath);
         _settings = loaded;
@@ -190,6 +208,50 @@ public partial class MainWindow : Window
         finally
         {
             _suppressImmediateSave = false;
+        }
+    }
+
+    private void RefreshRoutingModeChoices()
+    {
+        _suppressImmediateSave = true;
+        try
+        {
+            RoutingModeCombo.Items.Clear();
+            RoutingModeCombo.Items.Add(T(
+                "Full Device (TUN adapter) • All apps, games & voice (recommended)",
+                "Tüm Cihaz (TUN bağdaştırıcısı) • Tüm uygulamalar, oyunlar ve ses (önerilen)"));
+            RoutingModeCombo.Items.Add(T(
+                "System Proxy Only (No Admin needed) • Browsers & proxy-aware apps",
+                "Yalnızca Sistem Proxy (Yönetici gerekmez) • Tarayıcılar ve proxy destekli uygulamalar"));
+            RoutingModeCombo.SelectedIndex = _settings.RoutingMode == "proxy" ? 1 : 0;
+        }
+        finally
+        {
+            _suppressImmediateSave = false;
+        }
+    }
+
+    private void RefreshHistoryUi()
+    {
+        var entries = SessionHistoryStore.Load(_historyPath);
+        var rollup = SessionHistoryStore.SummarizeLastDays(entries, 7);
+        HistorySummaryText.Text = T(
+            $"Last 7 days: {SettingsStore.FormatBytes(rollup.TotalBytes)} across {rollup.SessionCount} session(s) • Total time: {(int)rollup.TotalDuration.TotalHours:00}:{rollup.TotalDuration.Minutes:00}:{rollup.TotalDuration.Seconds:00}",
+            $"Son 7 gün: {rollup.SessionCount} oturumda {SettingsStore.FormatBytes(rollup.TotalBytes)} • Toplam süre: {(int)rollup.TotalDuration.TotalHours:00}:{rollup.TotalDuration.Minutes:00}:{rollup.TotalDuration.Seconds:00}");
+        if (entries.Count == 0)
+        {
+            HistoryBox.Text = T("No completed sessions recorded yet.", "Henüz tamamlanmış oturum kaydı yok.");
+        }
+        else
+        {
+            var lines = entries.Select(e =>
+            {
+                var dur = TimeSpan.FromSeconds(Math.Max(0, e.DurationSeconds));
+                string durText = $"{(int)dur.TotalHours:00}:{dur.Minutes:00}:{dur.Seconds:00}";
+                string bytesText = e.TotalBytes > 0 ? SettingsStore.FormatBytes(e.TotalBytes) : "—";
+                return $"{e.EndedUtc.ToLocalTime():yyyy-MM-dd HH:mm}  |  {e.Mode,-12}  |  {durText}  |  {bytesText}";
+            });
+            HistoryBox.Text = string.Join("\r\n", lines);
         }
     }
 
@@ -336,7 +398,8 @@ public partial class MainWindow : Window
         StartWithWindowsCheck.Content = T("Start minimized with Windows", "Windows ile birlikte tepside başlat");
         AutoConnectCheck.Content = T("Auto-connect when phone hotspot or USB phone is detected", "Telefon erişim noktası veya USB telefonu algılandığında otomatik bağlan");
 
-        ServiceTitle.Text = T("Background Routing Service (No UAC prompts)", "Arka Plan Yönlendirme Hizmeti (Yönetici istemi olmadan)");
+        ServiceTitle.Text = T("Routing Mode & Background Service", "Yönlendirme Modu ve Arka Plan Hizmeti");
+        RoutingModeLabel.Text = T("Routing mode • System Proxy works even without Windows Administrator rights", "Yönlendirme modu • Sistem Proxy, Windows Yönetici izni olmadan bile çalışır");
         InstallServiceBtn.Content = T("Install / Start Service", "Hizmeti Kur / Başlat");
         UninstallServiceBtn.Content = T("Uninstall Service", "Hizmeti Kaldır");
 
@@ -388,6 +451,8 @@ public partial class MainWindow : Window
         DiagNote.Text = T(
             "Reports exclude passwords, browsing history, and Wi-Fi names. Nothing is uploaded automatically.",
             "Raporlar parolaları, gezinme geçmişini ve Wi-Fi adlarını içermez. Hiçbir şey otomatik yüklenmez.");
+        HistoryTitle.Text = T("Recent sessions & data usage (local only)", "Son oturumlar ve veri kullanımı (yalnızca yerel)");
+        ClearHistoryBtn.Content = T("Clear history", "Geçmişi temizle");
 
         if (_trayPopup != null)
         {
@@ -397,6 +462,8 @@ public partial class MainWindow : Window
 
         RefreshDnsChoices();
         RefreshDataLimitChoices();
+        RefreshRoutingModeChoices();
+        RefreshHistoryUi();
         ApplyTheme();
         UpdateUiState();
     }
@@ -425,7 +492,7 @@ public partial class MainWindow : Window
         }
 
         SessionStatus? liveStatus = null;
-        if (!_smokeTest)
+        if (!_smokeTest && !_proxyModeActive)
         {
             var reply = await PipeClient.SendAsync(new PipeCommand { Action = "status" }, timeoutMs: 300);
             if (reply is { Ok: true, Status: not null })
@@ -444,6 +511,12 @@ public partial class MainWindow : Window
         {
             _active = _forcedSmokeState == "ACTIVE";
             _pending = _forcedSmokeState == "PENDING";
+        }
+        else if (_proxyModeActive)
+        {
+            await MonitorProxyModeLinkAsync();
+            _active = _proxyModeActive;
+            _pending = false;
         }
         else if (liveStatus != null)
         {
@@ -468,12 +541,42 @@ public partial class MainWindow : Window
             }
         }
 
-        string gen = _active ? $"{_apiPort}:{_startedUtc?.Ticks}" : "";
+        if (!_smokeTest)
+        {
+            if (_active && !_wasActiveForHistory)
+            {
+                _wasActiveForHistory = true;
+                _trackedSessionStartUtc = _startedUtc ?? DateTime.UtcNow;
+                _trackedSessionMode = (_settings.ConnectionMode == "usb" ? "USB" : "Wi-Fi") + (_proxyModeActive ? " Proxy" : " TUN");
+                _trackedSessionBytes = 0;
+            }
+            else if (!_active && _wasActiveForHistory)
+            {
+                _wasActiveForHistory = false;
+                DateTime ended = DateTime.UtcNow;
+                long durSec = Math.Max(0, (long)(ended - _trackedSessionStartUtc).TotalSeconds);
+                if (durSec >= 3 || _trackedSessionBytes > 0)
+                {
+                    SessionHistoryStore.Record(_historyPath, new SessionHistoryEntry
+                    {
+                        StartedUtc = _trackedSessionStartUtc,
+                        EndedUtc = ended,
+                        DurationSeconds = durSec,
+                        Mode = _trackedSessionMode,
+                        TotalBytes = _trackedSessionBytes
+                    });
+                    RefreshHistoryUi();
+                }
+            }
+        }
+
+        string gen = _active ? $"{(_proxyModeActive ? "proxy" : _apiPort.ToString())}:{_startedUtc?.Ticks}" : "";
         if (_lastSessionGen != gen)
         {
             _healthCode = "UNKNOWN";
             _healthAt = "";
             _healthReason = "";
+            _healthLatencyMs = -1;
             _prevDl = 0;
             _prevUl = 0;
             _prevPollUtc = null;
@@ -484,7 +587,19 @@ public partial class MainWindow : Window
         }
 
         string sessionTotal = "";
-        if (_active && !_smokeTest && _apiPort > 0)
+        if (_active && _proxyModeActive && !_smokeTest)
+        {
+            DateTime now = DateTime.UtcNow;
+            string uptime = _startedUtc.HasValue && now >= _startedUtc.Value
+                ? $"{(now - _startedUtc.Value):hh\\:mm\\:ss}"
+                : "00:00:00";
+            TelemetryText.Text = T(
+                $"System Proxy active ({_proxyModeHost}:8080) • No Admin mode • Uptime: {uptime}",
+                $"Sistem Proxy etkin ({_proxyModeHost}:8080) • Yönetici gerektirmeyen mod • Süre: {uptime}");
+            TelemetryText.Visibility = Visibility.Visible;
+            SparklineBorder.Visibility = Visibility.Collapsed;
+        }
+        else if (_active && !_smokeTest && _apiPort > 0)
         {
             var snap = await TelemetryClient.FetchAsync(_apiPort, _apiSecret);
             if (snap.Available)
@@ -511,6 +626,7 @@ public partial class MainWindow : Window
                     ? $" • {(now - _startedUtc.Value):hh\\:mm\\:ss}"
                     : "";
                 long totalBytes = snap.DownloadTotal + snap.UploadTotal;
+                _trackedSessionBytes = Math.Max(_trackedSessionBytes, totalBytes);
                 sessionTotal = SettingsStore.FormatBytes(totalBytes);
                 TelemetryText.Text = T(
                     $"↓ {SettingsStore.FormatBytes(dlRate)}/s • ↑ {SettingsStore.FormatBytes(ulRate)}/s • Session: {sessionTotal} • Active: {snap.ActiveConnections}{uptime}",
@@ -684,6 +800,11 @@ public partial class MainWindow : Window
     private void UpdateUiState(string sessionTotal = "")
     {
         bool isUsb = _settings.ConnectionMode == "usb";
+        bool isProxyMode = _settings.RoutingMode == "proxy";
+        RoutingBadgeText.Visibility = isProxyMode ? Visibility.Visible : Visibility.Collapsed;
+        RoutingBadgeText.Text = T(
+            "System Proxy Mode (No Admin needed) • Routes browsers & proxy-aware apps via phone :8080",
+            "Sistem Proxy Modu (Yönetici gerekmez) • Tarayıcıları ve proxy destekli uygulamaları telefon :8080 üzerinden yönlendirir");
         WifiFieldsPanel.Visibility = isUsb ? Visibility.Collapsed : Visibility.Visible;
         UsbNoticeText.Visibility = isUsb ? Visibility.Visible : Visibility.Collapsed;
         OpenWifiBtn.Visibility = isUsb ? Visibility.Collapsed : Visibility.Visible;
@@ -761,14 +882,16 @@ public partial class MainWindow : Window
 
         HealthText.Text = _healthCode switch
         {
-            "PASS" => T($"HTTPS check passed at {_healthAt}. This verifies one endpoint, not every app.", $"HTTPS kontrolü {_healthAt} saatinde başarılı oldu. Bu, her uygulamayı değil, tek uç noktayı doğrular."),
+            "PASS" => _healthLatencyMs >= 0
+                ? T($"HTTPS check passed ({_healthLatencyMs} ms) at {_healthAt}. This verifies one endpoint, not every app.", $"HTTPS kontrolü {_healthAt} saatinde başarılı oldu ({_healthLatencyMs} ms). Bu, her uygulamayı değil, tek uç noktayı doğrular.")
+                : T($"HTTPS check passed at {_healthAt}. This verifies one endpoint, not every app.", $"HTTPS kontrolü {_healthAt} saatinde başarılı oldu. Bu, her uygulamayı değil, tek uç noktayı doğrular."),
             "FAIL" => T("Internet check failed. Confirm mobile data; try Smart Auto-Bypass or OOB on the phone, then retry.", "İnternet kontrolü başarısız. Mobil veriyi doğrulayın; telefonda Akıllı Otomatik Engel Aşma veya OOB deneyip tekrar deneyin."),
             "CHECKING" => T("Checking HTTPS over the current route…", "Mevcut yönlendirmeden HTTPS kontrol ediliyor…"),
             _ => T("Internet has not been checked for this routing session.", "Bu yönlendirme oturumunda internet kontrol edilmedi.")
         };
 
         string diag = $"AkisLink {_versionString} (Native C# WPF)\r\n" +
-                      T("Mode: ", "Mod: ") + _settings.ConnectionMode + "\r\n" +
+                      T("Mode: ", "Mod: ") + $"{_settings.ConnectionMode} ({_settings.RoutingMode})\r\n" +
                       T("Background service: ", "Arka plan hizmeti: ") + (_serviceAvailable ? "Running" : "Portable UAC") + "\r\n" +
                       T("Engine running: ", "Motor çalışıyor: ") + _active + "\r\n" +
                       T("DNS preset: ", "DNS ön ayarı: ") + $"{_settings.DnsPreset} (MTU={_settings.Mtu}, DataSaver={_settings.DataSaver}, LAN bypass={_settings.BypassLan}, Block QUIC={_settings.BlockQuic})\r\n" +
@@ -818,6 +941,12 @@ public partial class MainWindow : Window
         _lastError = "";
         ValidationText.Text = "";
 
+        if (_settings.RoutingMode == "proxy")
+        {
+            await StartProxyModeAsync();
+            return;
+        }
+
         if (_serviceAvailable)
         {
             var reply = await PipeClient.SendAsync(new PipeCommand { Action = "start", Settings = _settings }, timeoutMs: 2000);
@@ -859,12 +988,156 @@ public partial class MainWindow : Window
         UpdateUiState();
     }
 
+    private async Task StartProxyModeAsync()
+    {
+        bool isUsb = _settings.ConnectionMode == "usb";
+        _pending = true;
+        UpdateUiState();
+        try
+        {
+            string targetHost;
+            if (isUsb)
+            {
+                string? adb = AdbHelper.ResolveExecutable(_settings.AdbPath, AppContext.BaseDirectory);
+                if (adb == null)
+                {
+                    _lastError = "ADB_MISSING";
+                    _pending = false;
+                    UpdateUiState();
+                    return;
+                }
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                if (!await AdbHelper.IsDeviceReadyAsync(adb, cts.Token))
+                {
+                    _lastError = "USB_NO_DEVICE";
+                    _pending = false;
+                    UpdateUiState();
+                    return;
+                }
+                var (exit, _) = await AdbHelper.RunAsync(adb, "forward tcp:8080 tcp:8080", cts.Token);
+                if (exit != 0)
+                {
+                    _lastError = "USB_NO_DEVICE";
+                    _pending = false;
+                    UpdateUiState();
+                    return;
+                }
+                _proxyModeAdbPath = adb;
+                targetHost = "127.0.0.1";
+            }
+            else
+            {
+                var matched = WlanNative.GetWifiInterfaces().FirstOrDefault(w =>
+                    w.IsConnected && string.Equals(w.Ssid, _settings.Ssid, StringComparison.Ordinal));
+                if (matched == null)
+                {
+                    _lastError = "WIFI_TIMEOUT";
+                    _pending = false;
+                    UpdateUiState();
+                    return;
+                }
+                _proxyModeAdapterGuid = matched.InterfaceGuid;
+                targetHost = _settings.PhoneAddress.Trim();
+            }
+
+            bool reachable = await WindowsProxyManager.ProbeHttpProxyAsync(targetHost, 8080);
+            if (!reachable)
+            {
+                if (isUsb && _proxyModeAdbPath != null)
+                {
+                    try { await AdbHelper.RunAsync(_proxyModeAdbPath, "forward --remove tcp:8080", CancellationToken.None); } catch { }
+                    _proxyModeAdbPath = null;
+                }
+                _lastError = "HTTP_PROXY_UNREACHABLE";
+                _pending = false;
+                UpdateUiState();
+                return;
+            }
+
+            WindowsProxyManager.Enable(_runtimeDir, targetHost, 8080, _settings.BypassLan);
+            _proxyModeHost = targetHost;
+            _proxyModeActive = true;
+            _proxyDisconnectStreak = 0;
+            _startedUtc = DateTime.UtcNow;
+            _active = true;
+            _pending = false;
+            UpdateUiState();
+        }
+        catch
+        {
+            WindowsProxyManager.RestoreIfNeeded(_runtimeDir);
+            _proxyModeActive = false;
+            _active = false;
+            _pending = false;
+            _lastError = "HTTP_PROXY_UNREACHABLE";
+            UpdateUiState();
+        }
+    }
+
+    private async Task MonitorProxyModeLinkAsync()
+    {
+        if (!_proxyModeActive) return;
+        if (_settings.ConnectionMode == "usb")
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            bool ready = _proxyModeAdbPath != null && await AdbHelper.IsDeviceReadyAsync(_proxyModeAdbPath, cts.Token);
+            if (!ready)
+            {
+                _proxyDisconnectStreak++;
+                if (_proxyDisconnectStreak >= 3) await StopProxyModeAsync();
+            }
+            else _proxyDisconnectStreak = 0;
+        }
+        else
+        {
+            var ifaces = WlanNative.GetWifiInterfaces();
+            var match = _proxyModeAdapterGuid != Guid.Empty
+                ? ifaces.FirstOrDefault(w => w.InterfaceGuid == _proxyModeAdapterGuid)
+                : ifaces.FirstOrDefault(w => w.IsConnected);
+            if (match is { IsConnected: true } && !string.Equals(match.Ssid, _settings.Ssid, StringComparison.Ordinal))
+            {
+                await StopProxyModeAsync();
+                return;
+            }
+            if (match is not { IsConnected: true })
+            {
+                _proxyDisconnectStreak++;
+                if (_proxyDisconnectStreak >= 3) await StopProxyModeAsync();
+            }
+            else _proxyDisconnectStreak = 0;
+        }
+    }
+
+    private async Task StopProxyModeAsync()
+    {
+        _proxyModeActive = false;
+        _active = false;
+        WindowsProxyManager.RestoreIfNeeded(_runtimeDir);
+        if (!string.IsNullOrEmpty(_proxyModeAdbPath))
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                await AdbHelper.RunAsync(_proxyModeAdbPath, "forward --remove tcp:8080", cts.Token);
+            }
+            catch { }
+            _proxyModeAdbPath = null;
+        }
+    }
+
     private async Task StopConnectionAsync(bool userInitiated = true)
     {
         if (userInitiated) _manualDisconnectLatch = true;
         _pending = false;
         _healthCode = "UNKNOWN";
+        _healthLatencyMs = -1;
         _lastError = "";
+        if (_proxyModeActive)
+        {
+            await StopProxyModeAsync();
+            UpdateUiState();
+            return;
+        }
         if (_serviceAvailable)
         {
             await PipeClient.SendAsync(new PipeCommand { Action = "stop" }, timeoutMs: 3000);
@@ -1000,6 +1273,19 @@ public partial class MainWindow : Window
         _manualDisconnectLatch = false;
         SaveCurrentSettings();
     }
+    private void RoutingModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressImmediateSave) return;
+        _settings.RoutingMode = RoutingModeCombo.SelectedIndex == 1 ? "proxy" : "tun";
+        SaveCurrentSettings();
+        UpdateUiState();
+    }
+    private void ClearHistoryBtn_Click(object sender, RoutedEventArgs e)
+    {
+        SessionHistoryStore.Clear(_historyPath);
+        RefreshHistoryUi();
+        ValidationText.Text = T("Session history cleared.", "Oturum geçmişi temizlendi.");
+    }
     private void DataLimitCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_suppressImmediateSave) return;
@@ -1087,13 +1373,34 @@ public partial class MainWindow : Window
         UpdateUiState();
         try
         {
-            using var resp = await _healthHttp.GetAsync("https://www.gstatic.com/generate_204");
-            if (gen == _lastSessionGen && _active)
+            var sw = Stopwatch.StartNew();
+            HttpResponseMessage resp;
+            if (_proxyModeActive)
             {
-                bool pass = (int)resp.StatusCode == 204;
-                _healthCode = pass ? "PASS" : "FAIL";
-                _healthAt = DateTime.Now.ToString("HH:mm:ss");
-                _healthReason = $"HTTPS204: HTTP={(int)resp.StatusCode}";
+                using var proxyHandler = new SocketsHttpHandler
+                {
+                    UseProxy = true,
+                    Proxy = new WebProxy($"http://{_proxyModeHost}:8080"),
+                    ConnectTimeout = TimeSpan.FromSeconds(5)
+                };
+                using var proxyHttp = new HttpClient(proxyHandler) { Timeout = TimeSpan.FromSeconds(10) };
+                resp = await proxyHttp.GetAsync("https://www.gstatic.com/generate_204");
+            }
+            else
+            {
+                resp = await _healthHttp.GetAsync("https://www.gstatic.com/generate_204");
+            }
+            using (resp)
+            {
+                sw.Stop();
+                if (gen == _lastSessionGen && _active)
+                {
+                    bool pass = (int)resp.StatusCode == 204;
+                    _healthCode = pass ? "PASS" : "FAIL";
+                    _healthLatencyMs = pass ? sw.ElapsedMilliseconds : -1;
+                    _healthAt = DateTime.Now.ToString("HH:mm:ss");
+                    _healthReason = $"HTTPS204: HTTP={(int)resp.StatusCode} ({sw.ElapsedMilliseconds} ms)";
+                }
             }
         }
         catch (Exception ex)
@@ -1262,6 +1569,10 @@ public partial class MainWindow : Window
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
         _pollTimer.Stop();
+        if (_proxyModeActive && !_smokeTest)
+        {
+            WindowsProxyManager.RestoreIfNeeded(_runtimeDir);
+        }
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
         _trayPopup?.Close();
@@ -1370,12 +1681,36 @@ public partial class MainWindow : Window
             SparklineBorder.Visibility = Visibility.Collapsed;
             _forcedSmokeState = "IDLE";
 
-            // 4. Settings screenshots (Dark & Light)
+            // 4. Settings & Diagnostics screenshots (Dark & Light)
             ShowPage(1); PageHost.ScrollToHome(); await PumpAsync();
             Snapshot(this, "native-dark-en-settings.png");
             _settings.Theme = "light"; ApplyTheme(); await PumpAsync();
             Snapshot(this, "native-light-en-settings.png");
             _settings.Theme = "dark"; ApplyTheme(); PageHost.ScrollToHome();
+
+            SessionHistoryStore.Clear(_historyPath);
+            SessionHistoryStore.Record(_historyPath, new SessionHistoryEntry
+            {
+                StartedUtc = DateTime.UtcNow.AddHours(-2),
+                EndedUtc = DateTime.UtcNow.AddHours(-1),
+                DurationSeconds = 3600,
+                Mode = "Wi-Fi TUN",
+                TotalBytes = 642_000_000
+            });
+            SessionHistoryStore.Record(_historyPath, new SessionHistoryEntry
+            {
+                StartedUtc = DateTime.UtcNow.AddMinutes(-25),
+                EndedUtc = DateTime.UtcNow.AddMinutes(-5),
+                DurationSeconds = 1200,
+                Mode = "USB Proxy",
+                TotalBytes = 128_500_000
+            });
+            RefreshHistoryUi();
+            ShowPage(3); await PumpAsync();
+            Snapshot(this, "native-dark-en-diagnostics.png");
+            SessionHistoryStore.Clear(_historyPath);
+            RefreshHistoryUi();
+            ShowPage(0);
 
             // 5. Window + Tray state sync & pending lock
             _trayPopup = new TrayPopupWindow(Resources, () => { }, () => { }, () => { });

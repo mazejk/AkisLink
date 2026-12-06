@@ -69,6 +69,7 @@ public static class SettingsStore
     {
         if (s.Language is not ("en" or "tr")) s.Language = "en";
         if (s.ConnectionMode is not ("wifi" or "usb")) s.ConnectionMode = "wifi";
+        if (s.RoutingMode is not ("tun" or "proxy")) s.RoutingMode = "tun";
         if (s.Theme is not ("system" or "light" or "dark")) s.Theme = "system";
         if (!ValidDnsPresets.Contains(s.DnsPreset)) s.DnsPreset = "cloudflare";
         if (s.Mtu < 1280 || s.Mtu > 1500) s.Mtu = 1400;

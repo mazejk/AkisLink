@@ -1,13 +1,16 @@
 # AkisLink
 
-Rootless phone-to-PC mobile internet over Wi-Fi Direct, with optional DPI bypass. Android forwards TCP/UDP through mobile data; Windows routes supported application traffic through a temporary sing-box network adapter. No remote VPN server is used.
+Rootless phone-to-PC (and multi-device) mobile internet sharing over **Wi-Fi Direct** or **USB cable**, with optional **ByeDPI** DPI bypass. No remote VPN server is used.
 
-**Preview release:** [AkisLink 2.0.0-preview.2](https://github.com/mazejk/AkisLink/releases/tag/v2.0.0-preview.2)
+- **Android host app** (`Android 10+`, ARM64, 16 KB page-aligned): forwards TCP + UDP over **Mobile Data**, **Wi-Fi Repeater**, or an **Active Phone VPN**, exposes **SOCKS5 (`:1080`)**, **USB UDP-over-TCP v2**, and a built-in **HTTP/HTTPS + Auto-Proxy (`proxy.pac`) bridge (`:8080`)** for zero-app sharing to iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, and Smart TVs. Includes Quick Settings tile, Wi-Fi QR pairing, Smart Auto-Bypass, in-app carrier strategy tester, low-battery/data-cap/idle auto-stop guards, dynamic app shortcuts, and opt-in Tasker/MacroDroid automation.
+- **Native Windows desktop app** (`.NET 10` compiled C# WPF + optional Background Service, plus legacy PowerShell build): supports **Full Device TUN mode** (all apps, games, voice via `sing-box`, with optional Background Service to eliminate repeated UAC prompts) and **System Proxy mode (zero Administrator rights needed)** for locked work/school PCs. Includes Wi-Fi & USB Cable toggles, Auto-Connect, Start with Windows, live speed sparkline, Data Saver, per-app split tunneling, DNS presets / Custom DoH, session data limits, latency check, local session history, and an Inno Setup 6 installer.
 
-## Downloads
+**Latest published preview release:** [AkisLink 2.0.0-preview.2](https://github.com/mazejk/AkisLink/releases/tag/v2.0.0-preview.2) *(this branch prepares `2.0.0-preview.3`)*
+
+## Downloads (2.0.0-preview.2)
 
 - [Android APK](https://github.com/mazejk/AkisLink/releases/download/v2.0.0-preview.2/AkisLink-2.0.0-preview.2.apk) — Android 10+, ARM64. Separately signed release package: `app.akislink.hotspot.release`.
-- [Windows EXE](https://github.com/mazejk/AkisLink/releases/download/v2.0.0-preview.2/AkisLink-2.0.0-preview.2-windows-x64.exe) — Windows 10/11 x64, Windows PowerShell 5.1 and .NET Framework 4.8. Client and engine included; Windows asks for administrator permission when routing starts.
+- [Windows EXE](https://github.com/mazejk/AkisLink/releases/download/v2.0.0-preview.2/AkisLink-2.0.0-preview.2-windows-x64.exe) — Windows 10/11 x64. Client and engine included.
 - [Complete release bundle](https://github.com/mazejk/AkisLink/releases/download/v2.0.0-preview.2/AkisLink-2.0.0-preview.2.zip) — binaries, corresponding source, notices, guides and SHA-256 checksums.
 
 ![AkisLink desktop](https://github.com/mazejk/AkisLink/releases/download/v2.0.0-preview.2/desktop-preview.png)
@@ -15,31 +18,30 @@ Rootless phone-to-PC mobile internet over Wi-Fi Direct, with optional DPI bypass
 ## Getting connected
 
 1. Disconnect any old desktop client and stop PdaNet/other phone sharing.
-2. Enable mobile data and Wi-Fi, open AkisLink on the phone, and start sharing.
-3. Join the displayed Wi-Fi network on the PC with the displayed password.
-4. Open the Windows EXE, enter that network name, select Connect and allow the administrator prompt.
-5. Select Check internet, then try your applications.
+2. Enable mobile data (or choose **Wi-Fi Repeater** / **Share active phone VPN** in Settings), open AkisLink on the phone, pick **Wi-Fi Hotspot** or **USB Cable**, and start sharing.
+3. For Wi-Fi: join the displayed Wi-Fi network on Windows (or scan the QR code on another device). For USB: plug in a USB cable with USB debugging enabled.
+4. Open AkisLink on Windows, click **Connect** (install the optional Background Service once in Settings for no-UAC clicks, or switch to **System Proxy Only** on locked PCs without admin rights).
+5. Click **Check internet** to verify connectivity and latency.
 
-**Default** keeps DPI bypass off. **Default + DPI Bypass** enables the tested OOB method for restricted platforms. Advanced settings expose custom methods. Both apps have visible English/Türkçe controls. Change hotspot name/password/band while phone sharing is stopped. Windows connection settings apply after reconnecting; language/theme apply immediately.
+**Other devices without installing an app** (iPhone, Mac, PlayStation, Xbox, Nintendo Switch, Smart TVs): join the phone's Wi-Fi network and enter `http://192.168.49.1:8080/proxy.pac` (Auto-Proxy) or `192.168.49.1:8080` (HTTP proxy) in Wi-Fi proxy settings.
 
-Windows has a borderless interface, light/dark/system themes and a matching tray popup. Its one connection button changes between Connect, Cancel and Disconnect. Closing hides to the tray by default; Disconnect restores normal routing. Disconnect before joining GSBWIFI or eduroam.
+**Presets:** **Default** keeps DPI bypass off. **Default + DPI Bypass** enables the tested OOB method. **Smart Auto-Bypass** connects directly first and enables OOB automatically on blocked connections. Use the in-app **Test DPI strategies** tool on your phone to benchmark which method works best on your carrier. Both apps support English and Türkçe with Light/Dark/System themes.
 
 ## Türkçe
 
-AkisLink, root gerektirmeden Wi-Fi Direct üzerinden telefonun mobil internetini PC'ye iletir. DPI engel aşma isteğe bağlıdır. Uzak VPN sunucusu kullanılmaz.
+AkisLink, root gerektirmeden **Wi-Fi Direct** veya **USB kablo** üzerinden telefonunuzun mobil internetini (veya otel/yurt Wi-Fi'ını ya da telefondaki aktif VPN'i) bilgisayarınıza ve diğer cihazlara iletir. İsteğe bağlı ByeDPI engel aşma içerir; uzak VPN sunucusu kullanmaz.
 
-APK'yi telefona kurun, eski paylaşımı durdurun ve AkisLink'te paylaşımı başlatın. PC'den gösterilen Wi-Fi ağına/parolaya katılın. Windows EXE'sini açın, ağ adını girip Bağlan'a tıklayın ve yönetici isteğine izin verin. Ardından İnterneti kontrol et'i kullanın.
-
-**Varsayılan**, DPI engel aşmayı kapalı tutar. Kısıtlı platformlar için **Varsayılan + DPI engel aşma** seçilebilir. İki uygulamada da English/Türkçe görünürdür. Telefon Wi-Fi ayarları paylaşım dururken değiştirilir; PC bağlantı ayarları yeniden bağlanınca, dil/tema hemen uygulanır. GSBWIFI/eduroam'a geçmeden önce bağlantıyı kesin.
+- **Windows:** Tam Cihaz TUN modu (tüm uygulamalar, oyunlar, ses; isteğe bağlı Arka Plan Hizmeti ile yönetici istemi olmadan) veya **Sistem Proxy Modu (Yönetici izni gerekmez)**. Otomatik bağlanma, Windows ile başlatma, canlı hız grafiği, Veri Tasarrufu, uygulama bazlı bölünmüş tünel ve oturum geçmişi içerir.
+- **Diğer cihazlar (uygulama kurmadan):** iPhone, iPad, Mac, PlayStation, Xbox, Nintendo Switch ve Akıllı TV'ler telefonun Wi-Fi ağına bağlanıp `http://192.168.49.1:8080/proxy.pac` veya `192.168.49.1:8080` HTTP proxy adresini kullanabilir.
 
 ## Preview status
 
-Build, configuration, GUI and cryptographic checks passed. The latest release still needs phone installation and end-to-end network testing. Carrier sharing accounting, sustained/screen-off stability, games/voice performance, campus Wi-Fi compatibility and general IPv6 support remain unverified. A successful internet check does not establish carrier billing behavior or support for every application/protocol. USB remains an ADB TCP diagnostic.
+On the `dev/v2.0.0` development branch, the compiled `.NET 10` Windows app, service, C# test suite (9/9), native & legacy UI smoke tests, and PowerShell scripts pass locally. Android Gradle/NDK builds, `sing-box check`, and full real-device testing (carrier accounting, sustained/screen-off stability, games/voice, campus Wi-Fi, USB TCP+UDP, and IPv6) still require CI and hardware verification before tagging `2.0.0-preview.3`.
 
-The APK is signed with a persistent release key. The Windows EXE has no Authenticode publisher signature. This is a prerelease for evaluation, with development continuing later.
+The release APK uses a persistent release signing key. The Windows executable has no Authenticode publisher signature.
 
 ## Source and notices
 
-The exact source snapshot is attached as `Source.zip`; it includes Android, the modified native ByeDPI engine, Windows UI/launcher, branding and packaging/build instructions. Matching sing-box source is attached separately. Private signing keys, build caches and runtime logs are excluded.
+See [BUILDING.md](BUILDING.md) to build the Android APK, native `.NET 10` Windows bundle/installer, or legacy PowerShell bundle from source.
 
 AkisLink derives from [ByeDPIAndroid](https://github.com/dovecoteescapee/ByeDPIAndroid) (GPL-3.0), incorporates modified [ByeDPI](https://github.com/hufrea/byedpi) native code (MIT), and packages official [sing-box](https://github.com/SagerNet/sing-box) 1.14.2 (GPL-3.0-or-later). Preserve the included notices/licenses and corresponding source when redistributing. No PdaNet code or branding is distributed.

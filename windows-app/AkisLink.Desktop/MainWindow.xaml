@@ -231,6 +231,7 @@
                                 <Border Background="{DynamicResource Surface}" CornerRadius="12" Padding="18" Margin="0,4,0,16">
                                     <StackPanel>
                                         <TextBlock x:Name="StatusText" FontSize="22"/>
+                                        <TextBlock x:Name="RoutingBadgeText" FontSize="12" Foreground="#31BDE6" Margin="0,-4,0,6" Visibility="Collapsed"/>
                                         <TextBlock x:Name="HintText" FontSize="14"/>
                                         <TextBlock x:Name="TelemetryText" FontSize="13" Foreground="{DynamicResource Muted}" Visibility="Collapsed"/>
                                         <Border x:Name="SparklineBorder" Background="{DynamicResource Field}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,0,10" Visibility="Collapsed">
@@ -291,6 +292,8 @@
                                 <Border Background="{DynamicResource Surface}" CornerRadius="12" Padding="18" Margin="0,4,0,16">
                                     <StackPanel>
                                         <TextBlock x:Name="ServiceTitle" FontSize="17"/>
+                                        <TextBlock x:Name="RoutingModeLabel" FontSize="12"/>
+                                        <ComboBox x:Name="RoutingModeCombo" SelectionChanged="RoutingModeCombo_SelectionChanged"/>
                                         <TextBlock x:Name="ServiceStatusText" FontSize="13" Foreground="{DynamicResource Muted}"/>
                                         <StackPanel Orientation="Horizontal">
                                             <Button x:Name="InstallServiceBtn" Click="InstallServiceBtn_Click"/>
@@ -370,6 +373,14 @@
                                     <Button x:Name="OpenLogBtn" Click="OpenLogBtn_Click"/>
                                 </StackPanel>
                                 <TextBlock x:Name="DiagNote" FontSize="12" Foreground="{DynamicResource Muted}"/>
+                                <Border Background="{DynamicResource Surface}" CornerRadius="12" Padding="18" Margin="0,12,0,16">
+                                    <StackPanel>
+                                        <TextBlock x:Name="HistoryTitle" FontSize="17"/>
+                                        <TextBlock x:Name="HistorySummaryText" FontSize="13" Foreground="{DynamicResource Muted}"/>
+                                        <TextBox x:Name="HistoryBox" IsReadOnly="True" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Height="130" FontFamily="Consolas" FontSize="12"/>
+                                        <Button x:Name="ClearHistoryBtn" HorizontalAlignment="Left" Click="ClearHistoryBtn_Click"/>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                         </Grid>
                     </ScrollViewer>

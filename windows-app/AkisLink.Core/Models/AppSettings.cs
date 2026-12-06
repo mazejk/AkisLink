@@ -7,6 +7,9 @@ public sealed class AppSettings
     [JsonPropertyName("connectionMode")]
     public string ConnectionMode { get; set; } = "wifi";
 
+    [JsonPropertyName("routingMode")]
+    public string RoutingMode { get; set; } = "tun";
+
     [JsonPropertyName("adbPath")]
     public string AdbPath { get; set; } = "";
 
@@ -68,12 +71,13 @@ public sealed class AppSettings
     public bool AutoDisconnectOnLimit { get; set; } = false;
 
     public string ConnectionFingerprint() => string.Join("|",
-        ConnectionMode, AdbPath, Ssid, PhoneAddress, Port, InterfaceAlias,
+        ConnectionMode, RoutingMode, AdbPath, Ssid, PhoneAddress, Port, InterfaceAlias,
         EnableIPv6, DnsPreset, CustomDohUrl, Mtu, BypassLan, BlockQuic, DataSaver, BypassApps);
 
     public AppSettings Clone() => new()
     {
         ConnectionMode = ConnectionMode,
+        RoutingMode = RoutingMode,
         AdbPath = AdbPath,
         Ssid = Ssid,
         PhoneAddress = PhoneAddress,

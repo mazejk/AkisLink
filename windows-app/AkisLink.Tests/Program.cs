@@ -5,6 +5,7 @@ using System.Text.Json;
 using AkisLink.Core.Engine;
 using AkisLink.Core.Localization;
 using AkisLink.Core.Models;
+using AkisLink.Core.Native;
 using AkisLink.Service;
 
 namespace AkisLink.Tests;
@@ -21,6 +22,8 @@ internal static class Program
         Run("SingBoxConfigBuilder USB udp_over_tcp v2 + Custom IP DoH + IPv6 + QUIC", TestSingBoxUsbConfig);
         Run("Localization covers all error codes in EN and TR", TestLocalization);
         Run("UpdateChecker semantic version comparison & release JSON parsing", TestUpdateChecker);
+        Run("SessionHistoryStore record, cap, 7-day rollup, and clear", TestSessionHistoryStore);
+        await RunAsync("WindowsProxyManager override builder and live PAC probe", TestWindowsProxyManagerAsync);
         await RunAsync("TelemetryClient loopback HTTP + Bearer auth", TestTelemetryLoopbackAsync);
         await RunAsync("Named Pipe RPC round-trip (PipeServer <-> PipeClient)", TestNamedPipeRpcAsync);
 
@@ -178,7 +181,7 @@ internal static class Program
         {
             "CLIENT_ALREADY_RUNNING", "WIFI_TIMEOUT", "ADB_MISSING", "USB_NO_DEVICE",
             "PHONE_UNREACHABLE", "PHONE_NOT_READY", "SSID_INVALID", "ENGINE_MISSING",
-            "START_DENIED", "ENGINE_EXIT", "DATA_LIMIT", "UNKNOWN"
+            "START_DENIED", "ENGINE_EXIT", "DATA_LIMIT", "HTTP_PROXY_UNREACHABLE", "UNKNOWN"
         };
         foreach (string code in codes)
         {
@@ -207,6 +210,73 @@ internal static class Program
         var badUrl = UpdateChecker.ParseReleaseJson("1.0.0",
             "{\"tag_name\":\"v2.0.0\",\"html_url\":\"javascript:alert(1)\"}");
         Assert(badUrl.Success && badUrl.ReleaseUrl == "https://github.com/mazejk/AkisLink/releases", "Non-HTTPS release URL was not sanitized");
+    }
+
+    private static void TestSessionHistoryStore()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"akislink-hist-{Guid.NewGuid():N}.json");
+        try
+        {
+            DateTime now = new(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc);
+            for (int i = 0; i < 30; i++)
+            {
+                SessionHistoryStore.Record(tmp, new SessionHistoryEntry
+                {
+                    StartedUtc = now.AddDays(-i).AddMinutes(-10),
+                    EndedUtc = now.AddDays(-i),
+                    DurationSeconds = 600,
+                    Mode = i % 2 == 0 ? "Wi-Fi TUN" : "USB Proxy",
+                    TotalBytes = 10_000_000
+                });
+            }
+            var loaded = SessionHistoryStore.Load(tmp);
+            Assert(loaded.Count == SessionHistoryStore.MaxEntries, $"History should cap at {SessionHistoryStore.MaxEntries}, got {loaded.Count}");
+
+            // Last 7 days: entries with EndedUtc >= now-7d. Since newest 25 entries are days 5..29 -> Wait: loop inserted i=0..29 so newest (at index 0) is i=29!
+            // Let's explicitly test SummarizeLastDays with controlled entries:
+            var controlled = new List<SessionHistoryEntry>
+            {
+                new() { StartedUtc = now.AddHours(-2), EndedUtc = now.AddHours(-1), DurationSeconds = 3600, Mode = "Wi-Fi TUN", TotalBytes = 500_000_000 },
+                new() { StartedUtc = now.AddDays(-3), EndedUtc = now.AddDays(-3).AddMinutes(30), DurationSeconds = 1800, Mode = "USB TUN", TotalBytes = 250_000_000 },
+                new() { StartedUtc = now.AddDays(-14), EndedUtc = now.AddDays(-14).AddMinutes(10), DurationSeconds = 600, Mode = "Wi-Fi Proxy", TotalBytes = 999_000_000 }
+            };
+            var rollup = SessionHistoryStore.SummarizeLastDays(controlled, 7, now);
+            Assert(rollup.SessionCount == 2 && rollup.TotalBytes == 750_000_000 && rollup.TotalDuration == TimeSpan.FromSeconds(5400),
+                $"Rollup mismatch: count={rollup.SessionCount}, bytes={rollup.TotalBytes}, dur={rollup.TotalDuration}");
+
+            SessionHistoryStore.Clear(tmp);
+            Assert(SessionHistoryStore.Load(tmp).Count == 0, "Clear did not empty history");
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
+
+    private static async Task TestWindowsProxyManagerAsync()
+    {
+        Assert(WindowsProxyManager.BuildProxyOverride(true).Contains("192.168.*"), "Bypass LAN override missing 192.168.*");
+        Assert(WindowsProxyManager.BuildProxyOverride(false) == "<local>", "Non-LAN override should be <local>");
+
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var serverTask = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            await using var stream = client.GetStream();
+            using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+            while (await reader.ReadLineAsync() is { } line && line.Length > 0) { }
+            const string pac = "function FindProxyForURL(url, host) { return \"PROXY 127.0.0.1:8080; DIRECT\"; }";
+            byte[] resp = Encoding.UTF8.GetBytes(
+                $"HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\nContent-Length: {pac.Length}\r\nConnection: close\r\n\r\n{pac}");
+            await stream.WriteAsync(resp);
+            await stream.FlushAsync();
+        });
+
+        bool ok = await WindowsProxyManager.ProbeHttpProxyAsync("127.0.0.1", port);
+        await serverTask;
+        Assert(ok, "PAC probe failed against valid local mock");
     }
 
     private static async Task TestTelemetryLoopbackAsync()

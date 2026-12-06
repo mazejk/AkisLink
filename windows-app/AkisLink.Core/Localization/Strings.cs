@@ -40,6 +40,9 @@ public static class Strings
         "DATA_LIMIT" => T(lang,
             "Disconnected automatically because the session data limit in Settings was reached.",
             "Ayarlar'daki oturum veri sınırına ulaşıldığı için bağlantı otomatik kesildi."),
+        "HTTP_PROXY_UNREACHABLE" => T(lang,
+            "Phone HTTP proxy (port 8080) did not respond. Enable HTTP/HTTPS & Auto-Proxy on the phone and start sharing first.",
+            "Telefon HTTP proxy'si (port 8080) yanıt vermedi. Önce telefonda HTTP/HTTPS ve Otomatik Proxy'yi açıp paylaşımı başlatın."),
         _ => T(lang,
             "Connection stopped. Check your phone sharing, mobile data, and permissions, then retry.",
             "Bağlantı durdu. Telefon paylaşımını, mobil veriyi ve izinleri kontrol edip tekrar deneyin.")
