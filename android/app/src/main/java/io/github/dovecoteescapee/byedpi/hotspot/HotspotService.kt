@@ -17,6 +17,7 @@ import io.github.dovecoteescapee.byedpi.R
 import io.github.dovecoteescapee.byedpi.core.ByeDpiProxy
 import io.github.dovecoteescapee.byedpi.core.ByeDpiProxyCmdPreferences
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withLock
 
 class HotspotService : LifecycleService() {
     companion object {
@@ -60,10 +61,11 @@ class HotspotService : LifecycleService() {
         private const val MOBILE_HANDOFF_GRACE_MS = 8000L
         private const val GUARD_CHECK_MS = 2000L
     }
+    private data class PendingHotSwap(val strategy: Int, val bypass: Boolean, val customArgs: String)
     private val main = Handler(Looper.getMainLooper())
     private lateinit var connectivity: ConnectivityManager
     private var callback: ConnectivityManager.NetworkCallback? = null
-    private var network: Network? = null
+    @Volatile private var network: Network? = null
     private var mobileLostTask: Runnable? = null
     private var defaultUpstreamTimeoutTask: Runnable? = null
     private var guardTask: Runnable? = null
@@ -76,10 +78,11 @@ class HotspotService : LifecycleService() {
     private var httpBridge: HttpProxyBridge? = null
     private var worker: Job? = null
     private var keepAliveJob: Job? = null
-    private var active = false
+    @Volatile private var active = false
     private var stopping = false
     @Volatile private var hotSwapping = false
-    private var epoch = 0
+    private var pendingHotSwap: PendingHotSwap? = null
+    @Volatile private var epoch = 0
     private var usb = false
     private var usbRndis = false
     private var usbRndisIfaceName = ""
@@ -88,7 +91,7 @@ class HotspotService : LifecycleService() {
     private var strategy = HotspotConfig.STRATEGY_DIRECT
     private var bypass = false
     private var customArgs = ""
-    private var upstream = HotspotConfig.UPSTREAM_CELLULAR
+    @Volatile private var upstream = HotspotConfig.UPSTREAM_CELLULAR
     private var enableHttpProxy = true
     private var minBatteryPercent = 0
     private var dataLimitMb = 0
@@ -132,15 +135,20 @@ class HotspotService : LifecycleService() {
             override fun run() {
                 if (!active || session != epoch) return
                 if (usbRndis) {
-                    val live = UsbInterfaceDetector.findActiveUsbTetherInterface()
-                    if (live == null) {
-                        usbRndisMissingStreak++
-                        if (usbRndisMissingStreak >= 3) {
-                            fail("USB_TETHER_LOST", usbRndisIfaceName)
-                            return
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val live = UsbInterfaceDetector.findActiveUsbTetherInterface()
+                        withContext(Dispatchers.Main) {
+                            if (!active || session != epoch) return@withContext
+                            val currentAddr = proxyAddress
+                            if (live == null || (currentAddr.isNotEmpty() && live.ipv4Address != currentAddr)) {
+                                usbRndisMissingStreak++
+                                if (usbRndisMissingStreak >= 3) {
+                                    fail("USB_TETHER_LOST", usbRndisIfaceName)
+                                }
+                            } else {
+                                usbRndisMissingStreak = 0
+                            }
                         }
-                    } else {
-                        usbRndisMissingStreak = 0
                     }
                 }
                 if (minBatteryPercent > 0 && !usb && !usbRndis) {
@@ -161,7 +169,9 @@ class HotspotService : LifecycleService() {
                 if (dataLimitMb > 0) {
                     refreshStats()
                     val limitBytes = dataLimitMb.toLong() * 1024L * 1024L
-                    if ((sessionRxBytes + sessionTxBytes) >= limitBytes) {
+                    // In Wi-Fi Direct & USB RNDIS, TrafficStats counts both upstream and local-LAN legs on our UID (~2x).
+                    val effectiveBytes = if (usb) (sessionRxBytes + sessionTxBytes) else (sessionRxBytes + sessionTxBytes) / 2L
+                    if (effectiveBytes >= limitBytes) {
                         fail("DATA_LIMIT", "$dataLimitMb MB")
                         return
                     }
@@ -192,7 +202,9 @@ class HotspotService : LifecycleService() {
                 val session = epoch
                 channel?.let { ch -> p2p?.requestConnectionInfo(ch) { info ->
                     if (active && session == epoch) {
-                        if (!info.groupFormed) fail("WIFI_LOST")
+                        if (!info.groupFormed) {
+                            if (proxy != null) fail("WIFI_LOST")
+                        }
                         else if (proxy == null) inspectGroup(session)
                         else refreshGroupClients(session)
                     }
@@ -217,20 +229,29 @@ class HotspotService : LifecycleService() {
         if (intent?.action == "STOP") { stopSharing(); return START_NOT_STICKY }
         if (intent?.action == "REFRESH_UI") { if (active || stopping) foreground() else stopSelf(); return START_NOT_STICKY }
         if (intent?.action == "HOT_SWAP_BYPASS") {
-            if (active && !stopping && proxy != null) {
+            if (active && !stopping) {
                 val newStrategy = intent.getIntExtra("strategy", strategy).coerceIn(0, HotspotConfig.MAX_STRATEGY)
                 val newBypass = intent.getBooleanExtra("bypass", newStrategy != HotspotConfig.STRATEGY_DIRECT)
                 val newCustom = intent.getStringExtra("custom_args") ?: customArgs
-                hotSwapBypassEngine(newStrategy, newBypass, newCustom)
+                if (proxy == null) {
+                    strategy = newStrategy
+                    bypass = newBypass
+                    customArgs = newCustom
+                    appliedConfig = appliedConfig?.copy(strategy = newStrategy, bypass = newBypass, customArgs = newCustom)
+                } else {
+                    hotSwapBypassEngine(newStrategy, newBypass, newCustom)
+                }
             }
             return START_NOT_STICKY
         }
         if (intent?.action != "START") { stopSelf(); return START_NOT_STICKY }
         foreground()
         if (active || stopping) return START_NOT_STICKY
-        active = true; isActive = true
+        active = true; isActive = true; pendingHotSwap = null
         val savedConfig = HotspotSettings(this).config
         appliedConfig = savedConfig
+        hotspotName = savedConfig.name
+        hotspotPassword = savedConfig.password
         mobileIpv6Available = false; actualFrequency = 0; proxyAddress = ""; httpProxyAddress = ""
         connectedClients = 0; connectedClientNames = emptyList(); sessionRxBytes = 0L; sessionTxBytes = 0L
         sessionStartMs = SystemClock.elapsedRealtime()
@@ -392,7 +413,7 @@ class HotspotService : LifecycleService() {
         try {
             p2p = getSystemService(WifiP2pManager::class.java)
             val manager = p2p ?: return fail("WIFI_UNSUPPORTED")
-            channel = manager.initialize(this, main.looper) { if (active) fail("WIFI_SERVICE") }
+            channel = manager.initialize(this, main.looper) { if (active && session == epoch) fail("WIFI_SERVICE") }
             val ch = channel ?: return fail("WIFI_INIT")
             manager.requestGroupInfo(ch) { existing ->
                 if (!active || session != epoch) return@requestGroupInfo
@@ -432,8 +453,8 @@ class HotspotService : LifecycleService() {
         transition(SessionPhase.CREATE_HOTSPOT)
         val listener = object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
-                ownsGroup = true
                 if (!active || session != epoch) { manager.removeGroup(ch, null); return }
+                ownsGroup = true
                 inspectGroup(session)
             }
             override fun onFailure(reason: Int) {
@@ -487,7 +508,10 @@ class HotspotService : LifecycleService() {
                 engine.setMobileNetwork(if (useDefaultRoute) 0L else mobile.networkHandle)
                 val enginePort = if (usb) USB_BACKEND_PORT else PORT
                 val args = HotspotConfig.buildEngineArgs(address, enginePort, strategy, bypass, customArgs)
-                check(engine.prepareProxy(ByeDpiProxyCmdPreferences(args))) { "Proxy socket could not be opened" }
+                val prepared = ByeDpiProxy.engineLock.withLock {
+                    engine.prepareProxy(ByeDpiProxyCmdPreferences(args))
+                }
+                check(prepared) { "Proxy socket could not be opened" }
                 if (usb) {
                     val relay = UotUsbRelay(PORT, "127.0.0.1", USB_BACKEND_PORT, if (useDefaultRoute) null else mobile, useDefaultRoute)
                     relay.start()
@@ -536,7 +560,7 @@ class HotspotService : LifecycleService() {
     private fun startRadioKeepAlive(session: Int) {
         keepAliveJob?.cancel()
         keepAliveJob = null
-        if (!stabilityBoost) return
+        if (!stabilityBoost || upstream == HotspotConfig.UPSTREAM_WIFI) return
         // Keeps the cellular modem warm in RRC_CONNECTED during brief idle gaps to prevent 200-400ms latency spikes.
         keepAliveJob = lifecycleScope.launch(Dispatchers.IO) {
             val payload = byteArrayOf(0x00)
@@ -544,8 +568,9 @@ class HotspotService : LifecycleService() {
             while (active && session == epoch) {
                 delay(12_000L)
                 if (!active || session != epoch) break
+                val net = network
+                if (upstream != HotspotConfig.UPSTREAM_SYSTEM_VPN && net == null) continue
                 runCatching {
-                    val net = network
                     java.net.DatagramSocket().use { dg ->
                         if (upstream != HotspotConfig.UPSTREAM_SYSTEM_VPN && net != null) {
                             net.bindSocket(dg)
@@ -562,7 +587,11 @@ class HotspotService : LifecycleService() {
      * USB RNDIS/ADB relays, or disconnecting the PC!
      */
     private fun hotSwapBypassEngine(newStrategy: Int, newBypass: Boolean, newCustomArgs: String) {
-        if (hotSwapping || !active || stopping) return
+        if (!active || stopping) return
+        if (hotSwapping) {
+            pendingHotSwap = PendingHotSwap(newStrategy, newBypass, newCustomArgs)
+            return
+        }
         val session = epoch
         val address = proxyAddress.ifEmpty { return }
         val oldEngine = proxy ?: return
@@ -570,7 +599,7 @@ class HotspotService : LifecycleService() {
         lifecycleScope.launch {
             try {
                 runCatching { oldEngine.stopProxy() }
-                worker?.join()
+                withTimeoutOrNull(3000L) { worker?.join() }
                 if (!active || session != epoch) return@launch
 
                 strategy = newStrategy
@@ -583,7 +612,10 @@ class HotspotService : LifecycleService() {
                 newEngine.setMobileNetwork(if (useDefaultRoute) 0L else (network?.networkHandle ?: 0L))
                 val enginePort = if (usb) USB_BACKEND_PORT else PORT
                 val args = HotspotConfig.buildEngineArgs(address, enginePort, strategy, bypass, customArgs)
-                check(newEngine.prepareProxy(ByeDpiProxyCmdPreferences(args))) { "Hot-swap socket bind failed" }
+                val prepared = ByeDpiProxy.engineLock.withLock {
+                    newEngine.prepareProxy(ByeDpiProxyCmdPreferences(args))
+                }
+                check(prepared) { "Hot-swap socket bind failed" }
                 proxy = newEngine
                 hotSwapping = false
 
@@ -594,13 +626,20 @@ class HotspotService : LifecycleService() {
                         if (active && session == epoch && !hotSwapping) fail("ENGINE_EXIT", "Engine exit $code")
                     }
                 }
-                appliedConfig = HotspotSettings(this@HotspotService).config
+                appliedConfig = appliedConfig?.copy(strategy = strategy, bypass = bypass, customArgs = customArgs)
                 record("HOT_SWAP_BYPASS")
                 val profileName = HotspotActivity.profiles[strategy.coerceIn(0, HotspotActivity.profiles.lastIndex)]
                 report("Sharing\nBypass: ${if (bypass) profileName else "Direct"}")
                 foreground()
+
+                val queued = pendingHotSwap
+                pendingHotSwap = null
+                if (queued != null && active && session == epoch && !stopping) {
+                    hotSwapBypassEngine(queued.strategy, queued.bypass, queued.customArgs)
+                }
             } catch (e: Exception) {
                 hotSwapping = false
+                pendingHotSwap = null
                 fail("ENGINE_START", "HotSwap:${e.javaClass.simpleName}")
             }
         }
@@ -614,7 +653,7 @@ class HotspotService : LifecycleService() {
     }
     private fun stopSharing(keepMessage: Boolean = false) {
         if (stopping) return
-        active = false; isActive = false; stopping = true; hotSwapping = false; epoch++
+        active = false; isActive = false; stopping = true; hotSwapping = false; pendingHotSwap = null; epoch++
         cancelMobileLostGrace()
         cancelDefaultUpstreamTimeout()
         stopSafetyGuards()
@@ -628,11 +667,12 @@ class HotspotService : LifecycleService() {
             usbRelay?.stop(); usbRelay = null
             if (engine != null) {
                 runCatching { engine.stopProxy() }
-                worker?.join()
+                withTimeoutOrNull(3000L) { worker?.join() }
                 engine.setUseDefaultRoute(false)
                 engine.setMobileNetwork(0)
             }
             worker = null; proxy = null; network = null; isUsbMode = false; isUsbRndisMode = false
+            hotspotPassword = ""
             connectedClients = 0; connectedClientNames = emptyList(); sessionStartMs = 0L; baseRxBytes = -1L; baseTxBytes = -1L
             cpuLock?.let { if (it.isHeld) it.release() }; cpuLock = null
             wifiLock?.let { if (it.isHeld) it.release() }; wifiLock = null
@@ -647,20 +687,29 @@ class HotspotService : LifecycleService() {
         }
     }
     override fun onDestroy() {
+        active = false
         isActive = false
+        hotSwapping = false
+        pendingHotSwap = null
         cancelMobileLostGrace()
         cancelDefaultUpstreamTimeout()
         stopSafetyGuards()
         keepAliveJob?.cancel(); keepAliveJob = null
         super.onDestroy()
         // Android may destroy a service without the normal Stop action.
-        // Cancel the lifecycle first, then shut down the blocking native worker.
+        // Cancel the lifecycle first, then shut down the blocking native worker with a bounded wait.
         runBlocking {
             httpBridge?.stop(); httpBridge = null; httpProxyAddress = ""
             usbRelay?.stop(); usbRelay = null
-            proxy?.let { runCatching { it.stopProxy() } }
-            worker?.join()
+            proxy?.let { engine ->
+                runCatching { engine.stopProxy() }
+                withTimeoutOrNull(1500L) { worker?.join() }
+                runCatching { engine.setUseDefaultRoute(false) }
+                runCatching { engine.setMobileNetwork(0) }
+            }
         }
+        worker = null; proxy = null; network = null
+        hotspotPassword = ""
         isUsbMode = false; isUsbRndisMode = false; connectedClientNames = emptyList()
         runCatching { unregisterReceiver(receiver) }
         callback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }

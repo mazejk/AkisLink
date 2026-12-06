@@ -364,6 +364,9 @@ ssize_t send_fake(int sfd, char *buffer,
 ssize_t send_oob(int sfd, char *buffer,
         ssize_t n, long pos, char *c)
 {
+    if (pos < 0 || pos >= n) {
+        return -1;
+    }
     char rchar = buffer[pos];
     buffer[pos] = c[1] ? c[0] : 'a';
     
@@ -509,7 +512,8 @@ ssize_t desync(int sfd, char *buffer, size_t bfsize,
         if (offset && pos <= offset) {
             continue;
         }
-        else if (pos < 0 || pos > n || pos < lp) {
+        else if (pos < 0 || pos > n || pos < lp
+                || ((part.m == DESYNC_OOB || part.m == DESYNC_DISOOB) && pos >= n)) {
             LOG(LOG_E, "split cancel: pos=%ld-%ld, n=%zd\n", lp, pos, n);
             break;
         }
@@ -563,13 +567,15 @@ ssize_t desync(int sfd, char *buffer, size_t bfsize,
     // send all/rest
     if (lp < n) {
         LOG((lp ? LOG_S : LOG_L), "send: pos=%ld-%zd\n", lp, n);
-        if (send(sfd, buffer + lp, n - lp, 0) < 0) {
+        ssize_t s = send(sfd, buffer + lp, n - lp, 0);
+        if (s < 0) {
             if (get_e() == EAGAIN) {
                 return lp;
             }
             uniperror("send");
             return -1;
         }
+        return lp + s;
     }
     return n;
 }
@@ -624,7 +630,10 @@ ssize_t desync_udp(int sfd, char *buffer, size_t bfsize,
             ssize_t len = sendto(sfd, pkt.data, 
                 pkt.size, 0, dst, dlen);
             if (len < 0) {
+                int saved_err = errno;
                 uniperror("send");
+                (void)setttl(sfd, params.def_ttl, fa);
+                errno = saved_err;
                 return -1;
             }
         }

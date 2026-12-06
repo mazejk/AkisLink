@@ -28,7 +28,7 @@ class HotspotTileService : TileService() {
     override fun onClick() {
         super.onClick()
         if (HotspotService.isActive) {
-            startService(Intent(this, HotspotService::class.java).setAction("STOP"))
+            runCatching { startService(Intent(this, HotspotService::class.java).setAction("STOP")) }
             syncTile(forceState = Tile.STATE_INACTIVE)
             return
         }

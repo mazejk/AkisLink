@@ -18,6 +18,13 @@ class HotspotConfigTest {
             working.copy(strategy = HotspotConfig.STRATEGY_CUSTOM_CLI, customArgs = ""),
             working.copy(strategy = HotspotConfig.STRATEGY_CUSTOM_CLI, customArgs = "--ip 0.0.0.0"),
             working.copy(strategy = HotspotConfig.STRATEGY_CUSTOM_CLI, customArgs = "-p 8080 --oob 1"),
+            working.copy(strategy = HotspotConfig.STRATEGY_CUSTOM_CLI, customArgs = "-NP/tmp/sock"),
+            working.copy(strategy = HotspotConfig.STRATEGY_CUSTOM_CLI, customArgs = "-Xi0.0.0.0"),
+            working.copy(strategy = HotspotConfig.STRATEGY_CUSTOM_CLI, customArgs = "--pro=/tmp/sock"),
+            working.copy(strategy = HotspotConfig.STRATEGY_CUSTOM_CLI, customArgs = "--por=9999"),
+            working.copy(strategy = HotspotConfig.STRATEGY_CUSTOM_CLI, customArgs = "--hel"),
+            working.copy(strategy = HotspotConfig.STRATEGY_CUSTOM_CLI, customArgs = "--ver"),
+            working.copy(strategy = HotspotConfig.STRATEGY_CUSTOM_CLI, customArgs = "--"),
             working.copy(strategy = HotspotConfig.STRATEGY_CUSTOM_CLI, customArgs = "not-a-flag")
         )) {
             assertTrue("Expected validation failure for $config", runCatching { config.validate() }.isFailure)
@@ -27,6 +34,7 @@ class HotspotConfigTest {
         working.copy(strategy = HotspotConfig.STRATEGY_SMART_AUTO_OOB).validate()
         working.copy(strategy = HotspotConfig.STRATEGY_OOB_UDP_FAKE).validate()
         working.copy(strategy = HotspotConfig.STRATEGY_CUSTOM_CLI, customArgs = "--auto torst,ssl_err --oob 1 --tlsrec 1+s").validate()
+        working.copy(strategy = HotspotConfig.STRATEGY_CUSTOM_CLI, customArgs = "--proto t --pf 443 --ip-opt -nwww.instagram.com --oob 1").validate()
     }
 
     @Test fun presetsAndPendingSettingsReflectActualEngineChoices() {
@@ -179,7 +187,7 @@ class HotspotConfigTest {
         assertNotNull(okIpv6)
         assertEquals("2606:4700:4700::1111", okIpv6!!.host)
 
-        for (bad in listOf("127.0.0.1:8080", "localhost:1080", "[::1]:443", "0177.0.0.1:80", "2130706433:80", "0x7f000001:80", "example.com:0", "example.com")) {
+        for (bad in listOf("127.0.0.1:8080", "127.1:1080", "127.0.1:8080", "0.1:80", "localhost:1080", "[::1]:443", "0177.0.0.1:80", "2130706433:80", "0x7f000001:80", "example.com:0", "example.com")) {
             assertNull("Should reject $bad", HttpProxyProtocol.parseConnectTarget(bad))
         }
 
@@ -188,7 +196,13 @@ class HotspotConfigTest {
         assertEquals("example.com", okHttp!!.host)
         assertEquals(80, okHttp.port)
         assertEquals("/hello?a=1", okHttp.originPath)
+        val underscoreHttp = HttpProxyProtocol.parseHttpAbsoluteUri("http://sub_host.example.com:8088/a?b=1|2")
+        assertNotNull(underscoreHttp)
+        assertEquals("sub_host.example.com", underscoreHttp!!.host)
+        assertEquals(8088, underscoreHttp.port)
+        assertEquals("/a?b=1|2", underscoreHttp.originPath)
         assertNull(HttpProxyProtocol.parseHttpAbsoluteUri("http://127.0.0.1:8080/secret"))
+        assertNull(HttpProxyProtocol.parseHttpAbsoluteUri("http://127.1:8080/secret"))
         assertNull(HttpProxyProtocol.parseHttpAbsoluteUri("https://example.com/"))
 
         assertTrue(HttpProxyProtocol.isPacPath("/proxy.pac", "192.168.49.1", 8080))
@@ -198,6 +212,7 @@ class HotspotConfigTest {
         val pac = HttpProxyProtocol.buildPacScript("192.168.49.1", 8080, "192.168.49.1", 1080)
         assertTrue(pac.contains("PROXY 192.168.49.1:8080; SOCKS5 192.168.49.1:1080; DIRECT"))
         assertTrue(pac.contains("192.168.0.0"))
+        assertTrue("PAC script must guard isInNet behind IPv4 regex to avoid DNS timeouts", pac.contains("""/^\d{1,3}(\.\d{1,3}){3}${'$'}/.test(host)"""))
         val html = HttpProxyProtocol.buildSetupHtml("192.168.49.1", 8080, "192.168.49.1", 1080)
         assertTrue(html.contains("/akislink.mobileconfig") && html.contains("192.168.49.1:8080"))
         val mobileCfg = HttpProxyProtocol.buildAppleMobileConfig("192.168.49.1", 8080)

@@ -21,6 +21,8 @@ extern char tls_data[517];
 extern char http_data[43];
 extern char udp_data[64];
 
+void reset_tls_data(void);
+
 int change_tls_sni(const char *host, char *buffer, size_t bsize);
 
 bool is_tls_chello(char *buffer, size_t bsize);

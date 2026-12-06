@@ -480,6 +480,7 @@ int udp_associate(struct poolhd *pool,
     
     if (getsockname(val->fd, &addr.sa, &sz)) {
         uniperror("getsockname");
+        del_event(pool, pair);
         return -1;
     }
     addr.in.sin_port = 0;
@@ -1005,7 +1006,7 @@ int listen_socket(struct sockaddr_ina *srv)
         close(srvfd);
         return -1;
     }
-    if (listen(srvfd, 10)) {
+    if (listen(srvfd, 128)) {
         uniperror("listen");
         close(srvfd);
         return -1;

@@ -13,6 +13,7 @@ struct params default_params;
 void reset_params(void) {
     clear_params();
     params = default_params;
+    reset_tls_data();
 }
 
 extern const struct option options[38];
@@ -357,16 +358,16 @@ int parse_args(int argc, char **argv)
                 if (val <= 0 || val > USHRT_MAX)
                     invalid = 1;
                 else {
-                    dp->pf[0] = htons(val);
+                    dp->pf[0] = (uint16_t)val;
                     if (*end == '-') {
                         val = strtol(end + 1, &end, 0);
-                        if (val <= 0 || val > USHRT_MAX)
+                        if (val <= 0 || val > USHRT_MAX || (uint16_t)val < dp->pf[0])
                             invalid = 1;
                     }
                     if (*end)
                         invalid = 1;
                     else
-                        dp->pf[1] = htons(val);
+                        dp->pf[1] = (uint16_t)val;
                 }
                 break;
 
@@ -396,7 +397,8 @@ int parse_args(int argc, char **argv)
                 break;
 #ifdef __linux__
             case 'P':
-                params.protect_path = optarg;
+                /* Disabled on Android: prevent custom args from opening arbitrary Unix sockets. */
+                invalid = 1;
                 break;
 #endif
             case 0:

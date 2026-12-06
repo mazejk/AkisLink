@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <netdb.h>
+#include <unistd.h>
 
 #include <jni.h>
 #include <android/log.h>
@@ -39,6 +40,7 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocketWithComman
         JNIEnv *env,
         __attribute__((unused)) jobject thiz,
         jobjectArray args) {
+    reset_params();
     int argc = (*env)->GetArrayLength(env, args);
     if (argc <= 0) {
         return -1;
@@ -59,9 +61,7 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocketWithComman
 
     int res = parse_args(argc, argv);
     for (int i = 0; i < argc; i++) {
-        if (argv[i] && argv[i] != params.protect_path) {
-            free(argv[i]);
-        }
+        free(argv[i]);
     }
     free(argv);
     if (res < 0) {
@@ -112,6 +112,7 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocket(
         jint udp_fake_count,
         jboolean drop_sack,
         jint fake_offset) {
+    reset_params();
     struct sockaddr_ina s;
 
     const char *address = (*env)->GetStringUTFChars(env, ip, 0);
@@ -245,6 +246,7 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocket(
         (*env)->ReleaseStringUTFChars(env, fake_sni, sni);
         if (res) {
             fprintf(stderr, "error chsni\n");
+            reset_params();
             return -1;
         }
     }
@@ -274,9 +276,11 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocket(
     int fd = listen_socket(&s);
     if (fd < 0) {
         uniperror("listen_socket");
+        reset_params();
         return -1;
     }
     LOG(LOG_S, "listen_socket, fd: %d", fd);
+    NOT_EXIT = 1;
 
     return fd;
 }
@@ -295,6 +299,18 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniStartProxy(
     }
     reset_params();
     return 0;
+}
+
+JNIEXPORT void JNICALL
+Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniAbortPreparedSocket(
+        __attribute__((unused)) JNIEnv *env,
+        __attribute__((unused)) jobject thiz,
+        jint fd) {
+    LOG(LOG_S, "abort_prepared_socket, fd: %d", fd);
+    if (fd >= 0) {
+        close(fd);
+    }
+    reset_params();
 }
 
 JNIEXPORT jint JNICALL

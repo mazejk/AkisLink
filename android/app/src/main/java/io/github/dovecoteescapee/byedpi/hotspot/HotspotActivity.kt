@@ -73,6 +73,7 @@ class HotspotActivity : Activity() {
     private var page = 0
     private var advancedVisible = false
     private var testingStrategies = false
+    private var strategyProgressDialog: AlertDialog? = null
     private var draftName = ""
     private var draftPassword = ""
     private var draftBand = 0
@@ -495,11 +496,29 @@ class HotspotActivity : Activity() {
         if (!saveSettings()) return
         if (HotspotService.isActive) {
             val cfg = settings.config
-            startService(Intent(this, HotspotService::class.java).setAction("HOT_SWAP_BYPASS")
-                .putExtra("strategy", if (cfg.bypass) cfg.strategy else HotspotConfig.STRATEGY_DIRECT)
-                .putExtra("bypass", cfg.bypass)
-                .putExtra("custom_args", cfg.customArgs))
-            toast(t("Applied live without disconnecting!", "Bağlantı kesilmeden canlı olarak uygulandı!"))
+            val applied = HotspotService.appliedConfig
+            val effectiveStrategy = if (cfg.bypass) cfg.strategy else HotspotConfig.STRATEGY_DIRECT
+            val appliedStrategy = if (applied?.bypass == true) applied.strategy else HotspotConfig.STRATEGY_DIRECT
+            val bypassChanged = applied == null ||
+                effectiveStrategy != appliedStrategy ||
+                cfg.bypass != applied.bypass ||
+                cfg.customArgs != applied.customArgs
+            val otherChanged = applied != null &&
+                applied.copy(strategy = cfg.strategy, bypass = cfg.bypass, customArgs = cfg.customArgs) != cfg
+            if (bypassChanged) {
+                startService(Intent(this, HotspotService::class.java).setAction("HOT_SWAP_BYPASS")
+                    .putExtra("strategy", effectiveStrategy)
+                    .putExtra("bypass", cfg.bypass)
+                    .putExtra("custom_args", cfg.customArgs))
+                toast(
+                    if (otherChanged) t("Bypass preset applied live! Other settings will apply on next restart.", "Engel aşma ön ayarı canlı uygulandı! Diğer ayarlar sonraki başlatmada uygulanır.")
+                    else t("Applied live without disconnecting!", "Bağlantı kesilmeden canlı olarak uygulandı!")
+                )
+            } else if (otherChanged) {
+                toast(t("Saved. Restart sharing to apply Wi-Fi/guard/upstream changes.", "Kaydedildi. Wi-Fi/koruma/kaynak değişiklikleri için paylaşımı yeniden başlatın."))
+            } else {
+                toast(t("Already active with these settings.", "Bu ayarlar zaten etkin."))
+            }
         } else {
             toast(t("Saved. Ready for next start.", "Kaydedildi. Sonraki başlatma için hazır."))
         }
@@ -559,14 +578,19 @@ class HotspotActivity : Activity() {
             .setView(progressText)
             .setCancelable(false)
             .show()
+        strategyProgressDialog = progressDialog
         uiScope.launch {
             val outcome = runCatching {
                 StrategyTester.runSuite(this@HotspotActivity, cleanHost, settings.language) { idx, total, name ->
-                    progressText.text = t("Testing ($idx/$total): $name…", "Test ediliyor ($idx/$total): $name…")
+                    if (!isFinishing && !isDestroyed) {
+                        progressText.text = t("Testing ($idx/$total): $name…", "Test ediliyor ($idx/$total): $name…")
+                    }
                 }
             }
-            progressDialog.dismiss()
+            if (strategyProgressDialog === progressDialog) strategyProgressDialog = null
+            runCatching { if (progressDialog.isShowing) progressDialog.dismiss() }
             testingStrategies = false
+            if (isFinishing || isDestroyed) return@launch
             outcome.onFailure { err ->
                 toast(t("Strategy test failed: ${err.message}", "Yöntem testi başarısız: ${err.message}"))
             }.onSuccess { results ->
@@ -990,7 +1014,13 @@ class HotspotActivity : Activity() {
     }
     private fun saveSettings(): Boolean {
         name.error = null; password.error = null; customArgs.error = null
-        try { settings.save(draft()); captureDraft(); updateStatus(); return true }
+        try {
+            settings.save(draft())
+            settings.transportMode = mode.selectedItemPosition
+            captureDraft()
+            updateStatus()
+            return true
+        }
         catch (e: IllegalArgumentException) {
             val message = when (e.message) {
                 "NAME" -> t("Use 1–22 English letters, numbers, spaces, - or _.", "1–22 İngilizce harf, rakam, boşluk, - veya _ kullanın.")
@@ -1068,5 +1098,10 @@ class HotspotActivity : Activity() {
     }
     override fun onResume() { super.onResume(); handler.post(refresh) }
     override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
-    override fun onDestroy() { uiScope.cancel(); super.onDestroy() }
+    override fun onDestroy() {
+        runCatching { strategyProgressDialog?.dismiss() }
+        strategyProgressDialog = null
+        uiScope.cancel()
+        super.onDestroy()
+    }
 }

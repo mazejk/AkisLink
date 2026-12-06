@@ -2,6 +2,7 @@ package io.github.dovecoteescapee.byedpi.hotspot
 
 import android.util.Log
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -12,10 +13,12 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.net.URI
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -30,11 +33,12 @@ object HttpProxyProtocol {
         if (h.isEmpty() || h == "localhost" || h.endsWith(".localhost")) return true
         if (h == "::1" || h == "0.0.0.0" || h == "::" || h.startsWith("127.") || h.startsWith("0.")) return true
         if (h.startsWith("::ffff:127.") || h.startsWith("::ffff:7f")) return true
-        // Reject single-integer / octal / hex IPv4 shorthand encodings (e.g. 2130706433, 0177.0.0.1, 0x7f000001)
+        // Reject single-integer, 2/3-part shorthand, octal, and hex IPv4 encodings (e.g. 2130706433, 127.1, 127.0.1, 0177.0.0.1, 0x7f000001)
         if (h.all { it in '0'..'9' }) return true
         if (h.startsWith("0x") && h.substring(2).all { it in '0'..'9' || it in 'a'..'f' }) return true
         val dots = h.split('.')
-        if (dots.size == 4 && dots.all { it.isNotEmpty() && (it.startsWith("0x") || it.all { c -> c in '0'..'9' }) }) {
+        if (dots.size in 2..4 && dots.all { it.isNotEmpty() && (it.startsWith("0x") || it.all { c -> c in '0'..'9' }) }) {
+            if (dots.size < 4) return true
             if (dots.any { it.startsWith("0x") || (it.length > 1 && it.startsWith("0")) }) return true
         }
         return false
@@ -62,16 +66,50 @@ object HttpProxyProtocol {
     }
 
     fun parseHttpAbsoluteUri(rawUri: String): HttpRequestTarget? {
-        val uri = runCatching { URI(rawUri.trim()) }.getOrNull() ?: return null
-        if (!uri.scheme.equals("http", ignoreCase = true)) return null
-        val rawHost = uri.host ?: return null
-        val host = rawHost.removePrefix("[").removeSuffix("]")
-        if (isForbiddenTargetHost(host)) return null
-        val port = if (uri.port > 0) uri.port else 80
-        if (port !in 1..65535) return null
-        val path = uri.rawPath.takeUnless { it.isNullOrEmpty() } ?: "/"
-        val query = uri.rawQuery?.let { "?$it" } ?: ""
-        return HttpRequestTarget(host, port, path + query)
+        val trimmed = rawUri.trim()
+        if (!trimmed.startsWith("http://", ignoreCase = true)) return null
+        val rest = trimmed.substring(7)
+        if (rest.isEmpty() || rest.any { it.code < 33 || it.code == 127 }) return null
+        val slashIdx = rest.indexOf('/')
+        val queryIdx = rest.indexOf('?')
+        val splitIdx = when {
+            slashIdx >= 0 && queryIdx >= 0 -> minOf(slashIdx, queryIdx)
+            slashIdx >= 0 -> slashIdx
+            queryIdx >= 0 -> queryIdx
+            else -> rest.length
+        }
+        val authority = rest.substring(0, splitIdx)
+        if (authority.isEmpty() || authority.contains('@')) return null
+        val host: String
+        val port: Int
+        if (authority.startsWith("[")) {
+            val close = authority.indexOf(']')
+            if (close < 2) return null
+            host = authority.substring(1, close)
+            port = when {
+                close + 1 == authority.length -> 80
+                authority[close + 1] == ':' -> authority.substring(close + 2).toIntOrNull() ?: return null
+                else -> return null
+            }
+        } else {
+            val colon = authority.lastIndexOf(':')
+            if (colon == 0 || (colon > 0 && colon != authority.indexOf(':'))) return null
+            if (colon > 0) {
+                host = authority.substring(0, colon)
+                port = authority.substring(colon + 1).toIntOrNull() ?: return null
+            } else {
+                host = authority
+                port = 80
+            }
+        }
+        if (host.isEmpty() || port !in 1..65535 || isForbiddenTargetHost(host)) return null
+        val suffix = rest.substring(splitIdx).substringBefore('#')
+        val originPath = when {
+            suffix.isEmpty() -> "/"
+            suffix.startsWith("?") -> "/$suffix"
+            else -> suffix
+        }
+        return HttpRequestTarget(host, port, originPath)
     }
 
     fun isPacPath(target: String, listenHost: String, listenPort: Int): Boolean {
@@ -166,13 +204,15 @@ code{display:block;background:#111c2c;border:1px solid #2a3b50;border-radius:8px
 
     fun buildPacScript(httpHost: String, httpPort: Int, socksHost: String, socksPort: Int): String =
         """function FindProxyForURL(url, host) {
-  if (isPlainHostName(host) ||
-      shExpMatch(host, "*.local") ||
+  if (isPlainHostName(host) || shExpMatch(host, "*.local")) {
+    return "DIRECT";
+  }
+  if (/^\d{1,3}(\.\d{1,3}){3}${'$'}/.test(host) && (
       isInNet(host, "127.0.0.0", "255.0.0.0") ||
       isInNet(host, "10.0.0.0", "255.0.0.0") ||
       isInNet(host, "172.16.0.0", "255.240.0.0") ||
       isInNet(host, "192.168.0.0", "255.255.0.0") ||
-      isInNet(host, "169.254.0.0", "255.255.0.0")) {
+      isInNet(host, "169.254.0.0", "255.255.0.0"))) {
     return "DIRECT";
   }
   return "PROXY $httpHost:$httpPort; SOCKS5 $socksHost:$socksPort; DIRECT";
@@ -193,6 +233,7 @@ class HttpProxyBridge(
 ) {
     private val running = AtomicBoolean(false)
     private val executor: ExecutorService = Executors.newCachedThreadPool()
+    private val activeSockets = ConcurrentHashMap.newKeySet<Closeable>()
     @Volatile private var server: ServerSocket? = null
 
     fun start() {
@@ -208,6 +249,11 @@ class HttpProxyBridge(
         running.set(false)
         runCatching { server?.close() }
         server = null
+        val snapshot = activeSockets.toList()
+        activeSockets.clear()
+        for (sock in snapshot) {
+            runCatching { sock.close() }
+        }
         executor.shutdownNow()
     }
 
@@ -218,11 +264,16 @@ class HttpProxyBridge(
             } catch (_: IOException) {
                 break
             }
-            executor.execute { handleClient(client) }
+            try {
+                executor.execute { handleClient(client) }
+            } catch (_: RejectedExecutionException) {
+                runCatching { client.close() }
+            }
         }
     }
 
     private fun handleClient(client: Socket) {
+        activeSockets.add(client)
         try {
             client.tcpNoDelay = true
             runCatching { client.receiveBufferSize = 262144; client.sendBufferSize = 262144 }
@@ -309,11 +360,16 @@ class HttpProxyBridge(
                     return
                 }
                 upstream.use { remote ->
-                    client.soTimeout = 0
-                    remote.soTimeout = 0
-                    output.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray(Charsets.US_ASCII))
-                    output.flush()
-                    relayBidirectional(client, input, output, remote)
+                    activeSockets.add(remote)
+                    try {
+                        client.soTimeout = 0
+                        remote.soTimeout = 0
+                        output.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                        output.flush()
+                        relayBidirectional(client, input, output, remote)
+                    } finally {
+                        activeSockets.remove(remote)
+                    }
                 }
                 return
             }
@@ -331,34 +387,40 @@ class HttpProxyBridge(
                 return
             }
             upstream.use { remote ->
-                client.soTimeout = 0
-                remote.soTimeout = 0
-                val remoteOut = remote.getOutputStream()
-                val reqBuilder = StringBuilder(256)
-                reqBuilder.append(method).append(' ').append(parsedHttp.originPath).append(' ').append(version).append("\r\n")
-                var hasHost = false
-                for (h in headers) {
-                    val lower = h.lowercase(Locale.US)
-                    if (lower.startsWith("proxy-connection:") || lower.startsWith("proxy-authorization:") || lower.startsWith("connection:")) {
-                        continue
+                activeSockets.add(remote)
+                try {
+                    client.soTimeout = 0
+                    remote.soTimeout = 0
+                    val remoteOut = remote.getOutputStream()
+                    val reqBuilder = StringBuilder(256)
+                    reqBuilder.append(method).append(' ').append(parsedHttp.originPath).append(' ').append(version).append("\r\n")
+                    var hasHost = false
+                    for (h in headers) {
+                        val lower = h.lowercase(Locale.US)
+                        if (lower.startsWith("proxy-connection:") || lower.startsWith("proxy-authorization:") || lower.startsWith("connection:")) {
+                            continue
+                        }
+                        if (lower.startsWith("host:")) hasHost = true
+                        reqBuilder.append(h).append("\r\n")
                     }
-                    if (lower.startsWith("host:")) hasHost = true
-                    reqBuilder.append(h).append("\r\n")
+                    if (!hasHost) {
+                        val hostHeader = if (parsedHttp.port == 80) parsedHttp.host else "${parsedHttp.host}:${parsedHttp.port}"
+                        reqBuilder.append("Host: ").append(hostHeader).append("\r\n")
+                    }
+                    reqBuilder.append("Connection: close\r\n\r\n")
+                    remoteOut.write(reqBuilder.toString().toByteArray(Charsets.ISO_8859_1))
+                    remoteOut.flush()
+                    relayBidirectional(client, input, output, remote)
+                } finally {
+                    activeSockets.remove(remote)
                 }
-                if (!hasHost) {
-                    val hostHeader = if (parsedHttp.port == 80) parsedHttp.host else "${parsedHttp.host}:${parsedHttp.port}"
-                    reqBuilder.append("Host: ").append(hostHeader).append("\r\n")
-                }
-                reqBuilder.append("Connection: close\r\n\r\n")
-                remoteOut.write(reqBuilder.toString().toByteArray(Charsets.ISO_8859_1))
-                remoteOut.flush()
-                relayBidirectional(client, input, output, remote)
             }
         } catch (_: IOException) {
             // Normal disconnect or shutdown
         } catch (e: Exception) {
             Log.d("AkisLinkHttpProxy", "Client ended: ${e.javaClass.simpleName}")
         } finally {
+            activeSockets.remove(client)
             runCatching { client.close() }
         }
     }
@@ -437,14 +499,18 @@ class HttpProxyBridge(
     private fun relayBidirectional(client: Socket, clientIn: InputStream, clientOut: OutputStream, remote: Socket) {
         val remoteIn = remote.getInputStream()
         val remoteOut = remote.getOutputStream()
-        val t1 = executor.submit {
-            pump(clientIn, remoteOut)
-            runCatching { remote.shutdownOutput() }
+        val t1 = try {
+            executor.submit {
+                pump(clientIn, remoteOut)
+                runCatching { remote.shutdownOutput() }
+            }
+        } catch (_: RejectedExecutionException) {
+            return
         }
         try {
             pump(remoteIn, clientOut)
             runCatching { client.shutdownOutput() }
-            runCatching { t1.get() }
+            runCatching { t1.get(5, TimeUnit.SECONDS) }
         } finally {
             t1.cancel(true)
         }

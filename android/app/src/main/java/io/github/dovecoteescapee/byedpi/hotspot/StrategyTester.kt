@@ -7,12 +7,16 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import io.github.dovecoteescapee.byedpi.core.ByeDpiProxy
 import io.github.dovecoteescapee.byedpi.core.ByeDpiProxyCmdPreferences
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -138,27 +142,38 @@ object StrategyTester {
         candidate: StrategyCandidate,
         label: String
     ): StrategyProbeResult = withContext(Dispatchers.IO) {
-        val port = ServerSocket(0).use { it.localPort }
-        val engine = ByeDpiProxy()
-        var worker: Job? = null
-        try {
-            engine.setMobileNetwork(networkHandle)
-            val args = HotspotConfig.buildEngineArgs("127.0.0.1", port, candidate.strategy, candidate.bypass)
-            if (!engine.prepareProxy(ByeDpiProxyCmdPreferences(args))) {
-                return@withContext StrategyProbeResult(candidate.strategy, candidate.bypass, label, false, 0L, "Socket failed")
+        ByeDpiProxy.engineLock.withLock {
+            if (HotspotService.isActive) {
+                throw IOException("HOTSPOT_ACTIVE")
             }
-            worker = launch(Dispatchers.IO) { engine.runPreparedProxy() }
-            delay(80)
-            val startNs = System.nanoTime()
-            val statusLine = probeHttpsOverSocks5("127.0.0.1", port, host)
-            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
-            StrategyProbeResult(candidate.strategy, candidate.bypass, label, true, elapsedMs, statusLine)
-        } catch (e: Exception) {
-            StrategyProbeResult(candidate.strategy, candidate.bypass, label, false, 0L, e.javaClass.simpleName)
-        } finally {
-            runCatching { engine.stopProxy() }
-            worker?.join()
-            engine.setMobileNetwork(0)
+            val port = ServerSocket(0).use { it.localPort }
+            val engine = ByeDpiProxy()
+            var worker: Job? = null
+            try {
+                engine.setUseDefaultRoute(false)
+                engine.setMobileNetwork(networkHandle)
+                val args = HotspotConfig.buildEngineArgs("127.0.0.1", port, candidate.strategy, candidate.bypass)
+                if (!engine.prepareProxy(ByeDpiProxyCmdPreferences(args))) {
+                    return@withLock StrategyProbeResult(candidate.strategy, candidate.bypass, label, false, 0L, "Socket failed")
+                }
+                worker = launch(Dispatchers.IO) { engine.runPreparedProxy() }
+                delay(80)
+                val startNs = System.nanoTime()
+                val statusLine = probeHttpsOverSocks5("127.0.0.1", port, host)
+                val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                StrategyProbeResult(candidate.strategy, candidate.bypass, label, true, elapsedMs, statusLine)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                StrategyProbeResult(candidate.strategy, candidate.bypass, label, false, 0L, e.javaClass.simpleName)
+            } finally {
+                withContext(NonCancellable) {
+                    runCatching { engine.stopProxy() }
+                    withTimeoutOrNull(1500L) { worker?.join() }
+                    engine.setUseDefaultRoute(false)
+                    engine.setMobileNetwork(0)
+                }
+            }
         }
     }
 

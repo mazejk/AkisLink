@@ -52,7 +52,7 @@ int mode_add_get(struct sockaddr_ina *dst, int m)
     
     time_t t = 0;
     struct elem *val = 0;
-    char *str = (char *)&dst->in;
+    char *str = (char *)&dst->in.sin_port;
     int len = 0;
     
     if (dst->sa.sa_family == AF_INET) {
@@ -94,8 +94,9 @@ int mode_add_get(struct sockaddr_ina *dst, int m)
 
 static inline bool check_port(uint16_t *p, struct sockaddr_in6 *dst)
 {
-    return (dst->sin6_port >= p[0] 
-            && dst->sin6_port <= p[1]);
+    uint16_t port = ntohs(dst->sin6_port);
+    return (port >= p[0]
+            && port <= p[1]);
 }
 
 
@@ -353,7 +354,7 @@ int on_desync_again(struct poolhd *pool,
     if (sn < 0) {
         return -1;
     }
-    val->buff.offset += sn;
+    val->buff.offset = sn;
     if (sn < n) {
         if (mod_etype(pool, val->pair, POLLOUT)) {
             uniperror("mod_etype");
@@ -438,8 +439,13 @@ ssize_t udp_hook(struct eval *val,
 int protect(int conn_fd, const char *path)
 {
     struct sockaddr_un sa;
+    memset(&sa, 0, sizeof(sa));
     sa.sun_family = AF_UNIX;
-    strcpy(sa.sun_path, path);
+    const char *nul = memchr(path, '\0', sizeof(sa.sun_path));
+    if (!nul || nul == path) {
+        return -1;
+    }
+    memcpy(sa.sun_path, path, (size_t)(nul - path) + 1);
     
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) {

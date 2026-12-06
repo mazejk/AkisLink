@@ -56,6 +56,7 @@ data class HotspotConfig(
 
         private val forbiddenLongFlags = setOf("--ip", "--port", "--protect-path", "--help", "--version")
         private val forbiddenShortFlags = setOf('i', 'p', 'P', 'h', 'v')
+        private val noArgShortFlags = setOf('N', 'X', 'U', 'F', 'S', 'W', 'Y')
 
         fun parseAndValidateCustomArgs(raw: String): List<String> {
             val trimmed = raw.trim()
@@ -67,10 +68,18 @@ data class HotspotConfig(
             for (token in tokens) {
                 if (token.startsWith("--")) {
                     val flagName = token.substringBefore('=')
-                    require(flagName !in forbiddenLongFlags) { "CUSTOM_ARGS" }
+                    require(flagName != "--" && flagName.length >= 3) { "CUSTOM_ARGS" }
+                    // Reject exact forbidden flags as well as getopt_long unambiguous/ambiguous prefixes (e.g. --pro, --por, --hel).
+                    require(forbiddenLongFlags.none { it.startsWith(flagName) }) { "CUSTOM_ARGS" }
                 } else if (token.startsWith("-") && token.length >= 2) {
-                    val shortFlag = token[1]
-                    require(shortFlag !in forbiddenShortFlags) { "CUSTOM_ARGS" }
+                    // Walk combined short-flag clusters the same way getopt does (e.g. -NP/tmp, -Xi0.0.0.0).
+                    var idx = 1
+                    while (idx < token.length) {
+                        val ch = token[idx]
+                        require(ch !in forbiddenShortFlags) { "CUSTOM_ARGS" }
+                        if (ch !in noArgShortFlags) break
+                        idx++
+                    }
                 }
             }
             return tokens

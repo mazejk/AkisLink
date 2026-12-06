@@ -3,6 +3,7 @@ package io.github.dovecoteescapee.byedpi.hotspot
 import android.net.Network
 import android.util.Log
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.IOException
@@ -19,6 +20,8 @@ import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -229,6 +232,7 @@ class UotUsbRelay(
     private val executor: ExecutorService = Executors.newCachedThreadPool()
     private data class CachedDns(val address: InetAddress, val expiresAtMs: Long)
     private val dnsCache = ConcurrentHashMap<String, CachedDns>()
+    private val activeSockets = ConcurrentHashMap.newKeySet<Closeable>()
     @Volatile private var server: ServerSocket? = null
 
     fun updateMobileNetwork(network: Network?) {
@@ -249,6 +253,11 @@ class UotUsbRelay(
         running.set(false)
         runCatching { server?.close() }
         server = null
+        val snapshot = activeSockets.toList()
+        activeSockets.clear()
+        for (sock in snapshot) {
+            runCatching { sock.close() }
+        }
         executor.shutdownNow()
     }
 
@@ -259,11 +268,16 @@ class UotUsbRelay(
             } catch (_: IOException) {
                 break
             }
-            executor.execute { handleClient(client) }
+            try {
+                executor.execute { handleClient(client) }
+            } catch (_: RejectedExecutionException) {
+                runCatching { client.close() }
+            }
         }
     }
 
     private fun handleClient(client: Socket) {
+        activeSockets.add(client)
         try {
             client.tcpNoDelay = true
             runCatching { client.receiveBufferSize = 262144; client.sendBufferSize = 262144 }
@@ -329,6 +343,7 @@ class UotUsbRelay(
         } catch (e: Exception) {
             Log.d("AkisLinkUot", "USB client session ended: ${e.javaClass.simpleName}")
         } finally {
+            activeSockets.remove(client)
             runCatching { client.close() }
         }
     }
@@ -347,13 +362,19 @@ class UotUsbRelay(
             UotCodec.V2Request(isConnect = false, destination = UotCodec.Endpoint("", null, 0))
         }
 
+        val fixedRemote = if (request.isConnect) resolveEndpoint(net, request.destination) else null
+        if (request.isConnect && fixedRemote == null) {
+            return
+        }
+
         val udp = DatagramSocket()
+        activeSockets.add(udp)
         try {
             runCatching { udp.receiveBufferSize = 1048576; udp.sendBufferSize = 1048576 }
-            if (!useDefaultRoute && net != null) {
-                net.bindSocket(udp)
+            var boundNet = net
+            if (!useDefaultRoute && boundNet != null) {
+                boundNet.bindSocket(udp)
             }
-            val fixedRemote = if (request.isConnect) resolveEndpoint(net, request.destination) else null
             if (fixedRemote != null) {
                 udp.connect(fixedRemote)
             }
@@ -362,34 +383,38 @@ class UotUsbRelay(
             val closed = AtomicBoolean(false)
 
             // Zero-allocation UDP -> TCP reader task
-            val recvFuture = executor.submit {
-                val buf = ByteArray(65535)
-                val frameBuf = ByteArray(65560)
-                val packet = DatagramPacket(buf, buf.size)
-                try {
-                    while (!closed.get() && running.get()) {
-                        packet.length = buf.size
-                        udp.receive(packet)
-                        val srcAddr = packet.address ?: fixedRemote?.address
-                        val srcPort = if (packet.port > 0) packet.port else (fixedRemote?.port ?: 0)
-                        val frameLen = UotCodec.encodePacketFrameInto(
-                            frameBuf,
-                            request.isConnect,
-                            normalizeIp(srcAddr),
-                            srcPort,
-                            packet.data,
-                            packet.length
-                        )
-                        synchronized(writeLock) {
-                            out.write(frameBuf, 0, frameLen)
+            val recvFuture = try {
+                executor.submit {
+                    val buf = ByteArray(65535)
+                    val frameBuf = ByteArray(65560)
+                    val packet = DatagramPacket(buf, buf.size)
+                    try {
+                        while (!closed.get() && running.get()) {
+                            packet.length = buf.size
+                            udp.receive(packet)
+                            val srcAddr = packet.address ?: fixedRemote?.address
+                            val srcPort = if (packet.port > 0) packet.port else (fixedRemote?.port ?: 0)
+                            val frameLen = UotCodec.encodePacketFrameInto(
+                                frameBuf,
+                                request.isConnect,
+                                normalizeIp(srcAddr),
+                                srcPort,
+                                packet.data,
+                                packet.length
+                            )
+                            synchronized(writeLock) {
+                                out.write(frameBuf, 0, frameLen)
+                            }
                         }
+                    } catch (_: IOException) {
+                        // Socket closed on shutdown
+                    } finally {
+                        closed.set(true)
+                        runCatching { client.close() }
                     }
-                } catch (_: IOException) {
-                    // Socket closed on shutdown
-                } finally {
-                    closed.set(true)
-                    runCatching { client.close() }
                 }
+            } catch (_: RejectedExecutionException) {
+                return
             }
 
             // TCP -> UDP writer loop on current thread
@@ -401,10 +426,19 @@ class UotUsbRelay(
                         udp.send(dg)
                     } else {
                         val destEp = frame.destination ?: continue
-                        val activeNet = mobileNetwork.get() ?: net
+                        val activeNet = mobileNetwork.get() ?: boundNet
+                        if (!useDefaultRoute && activeNet != null && activeNet != boundNet) {
+                            if (runCatching { activeNet.bindSocket(udp) }.isSuccess) {
+                                boundNet = activeNet
+                            }
+                        }
                         val target = resolveEndpoint(activeNet, destEp) ?: continue
                         val dg = DatagramPacket(frame.payload, frame.payload.size, target)
-                        udp.send(dg)
+                        try {
+                            udp.send(dg)
+                        } catch (_: IOException) {
+                            // Unreachable peer or transient route error: skip this datagram without killing multi-destination session.
+                        }
                     }
                 }
             } finally {
@@ -413,6 +447,7 @@ class UotUsbRelay(
                 recvFuture.cancel(true)
             }
         } finally {
+            activeSockets.remove(udp)
             runCatching { udp.close() }
         }
     }
@@ -455,6 +490,7 @@ class UotUsbRelay(
 
     private fun forwardToByeDpi(client: Socket, clientIn: InputStream, clientOut: OutputStream, rawRequest: ByteArray) {
         val backend = Socket()
+        activeSockets.add(backend)
         try {
             backend.tcpNoDelay = true
             backend.connect(InetSocketAddress(backendHost, backendPort), 4000)
@@ -475,14 +511,23 @@ class UotUsbRelay(
             bOut.write(rawRequest)
             bOut.flush()
 
-            val pump = executor.submit {
-                copyStream(bIn, clientOut)
-                runCatching { client.shutdownOutput() }
+            val pump = try {
+                executor.submit {
+                    copyStream(bIn, clientOut)
+                    runCatching { client.shutdownOutput() }
+                }
+            } catch (_: RejectedExecutionException) {
+                return
             }
-            copyStream(clientIn, bOut)
-            runCatching { backend.shutdownOutput() }
-            runCatching { pump.get() }
+            try {
+                copyStream(clientIn, bOut)
+                runCatching { backend.shutdownOutput() }
+                runCatching { pump.get(5, TimeUnit.SECONDS) }
+            } finally {
+                pump.cancel(true)
+            }
         } finally {
+            activeSockets.remove(backend)
             runCatching { backend.close() }
         }
     }
