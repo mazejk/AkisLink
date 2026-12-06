@@ -312,6 +312,7 @@
                                         <CheckBox x:Name="AutoDisconnectLimitCheck" Checked="AutoDisconnectLimitCheck_Changed" Unchecked="AutoDisconnectLimitCheck_Changed"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                                             <Button x:Name="CheckUpdatesBtn" Click="CheckUpdatesBtn_Click"/>
+                                            <Button x:Name="InstallUpdateBtn" Visibility="Collapsed" Background="#1277C7" Foreground="White" Click="InstallUpdateBtn_Click"/>
                                             <Button x:Name="OpenReleaseBtn" Visibility="Collapsed" Click="OpenReleaseBtn_Click"/>
                                         </StackPanel>
                                         <TextBlock x:Name="UpdateStatusText" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,4,0,0"/>

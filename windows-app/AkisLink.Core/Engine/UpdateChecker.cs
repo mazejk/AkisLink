@@ -8,11 +8,14 @@ public sealed record UpdateCheckResult(
     bool UpdateAvailable,
     string LatestVersion,
     string ReleaseUrl,
+    string InstallerDownloadUrl = "",
     string ErrorMessage = "");
 
 public static class UpdateChecker
 {
-    private const string DefaultReleasesApi = "https://api.github.com/repos/mazejk/AkisLink/releases/latest";
+    // Query the releases list (instead of /releases/latest) so pre-releases like v2.0.0-preview.x are also detected.
+    private const string DefaultReleasesApi = "https://api.github.com/repos/mazejk/AkisLink/releases?per_page=10";
+    private const string TrustedDownloadPrefix = "https://github.com/mazejk/AkisLink/releases/download/";
 
     public static int CompareVersions(string? currentRaw, string? latestRaw)
     {
@@ -62,20 +65,74 @@ public static class UpdateChecker
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
+        if (root.ValueKind == JsonValueKind.Array)
+        {
+            return ParseReleaseList(currentVersion, root);
+        }
+        return ParseSingleRelease(currentVersion, root);
+    }
+
+    private static UpdateCheckResult ParseReleaseList(string currentVersion, JsonElement array)
+    {
+        bool currentIsPre = ParseSemVer(currentVersion).IsPrerelease;
+        UpdateCheckResult? bestStable = null;
+        UpdateCheckResult? bestAny = null;
+
+        foreach (var item in array.EnumerateArray())
+        {
+            if (item.TryGetProperty("draft", out var d) && d.ValueKind == JsonValueKind.True) continue;
+            bool isPre = item.TryGetProperty("prerelease", out var pr) && pr.ValueKind == JsonValueKind.True;
+            var parsed = ParseSingleRelease(currentVersion, item);
+            if (!parsed.Success) continue;
+
+            if (bestAny == null || CompareVersions(bestAny.LatestVersion, parsed.LatestVersion) < 0)
+            {
+                bestAny = parsed;
+            }
+            if (!isPre && (bestStable == null || CompareVersions(bestStable.LatestVersion, parsed.LatestVersion) < 0))
+            {
+                bestStable = parsed;
+            }
+        }
+
+        // Stable users only see stable updates unless no stable release exists yet; preview users see newest of all.
+        var chosen = currentIsPre ? bestAny : (bestStable ?? bestAny);
+        return chosen ?? new UpdateCheckResult(false, false, "", "", "", "NO_RELEASES");
+    }
+
+    private static UpdateCheckResult ParseSingleRelease(string currentVersion, JsonElement root)
+    {
         string tag = root.TryGetProperty("tag_name", out var t) ? (t.GetString() ?? "") : "";
         string htmlUrl = root.TryGetProperty("html_url", out var u) ? (u.GetString() ?? "") : "";
         if (string.IsNullOrWhiteSpace(tag))
         {
-            return new UpdateCheckResult(false, false, "", "", "NO_TAG");
+            return new UpdateCheckResult(false, false, "", "", "", "NO_TAG");
         }
         if (!Uri.TryCreate(htmlUrl, UriKind.Absolute, out var parsed)
             || !parsed.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
         {
             htmlUrl = "https://github.com/mazejk/AkisLink/releases";
         }
+
+        string installerUrl = "";
+        if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var asset in assets.EnumerateArray())
+            {
+                string name = asset.TryGetProperty("name", out var n) ? (n.GetString() ?? "") : "";
+                string dl = asset.TryGetProperty("browser_download_url", out var b) ? (b.GetString() ?? "") : "";
+                if (name.EndsWith("-setup-x64.exe", StringComparison.OrdinalIgnoreCase)
+                    && dl.StartsWith(TrustedDownloadPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    installerUrl = dl;
+                    break;
+                }
+            }
+        }
+
         string cleanLatest = tag.Trim().TrimStart('v', 'V');
         bool newer = CompareVersions(currentVersion, cleanLatest) < 0;
-        return new UpdateCheckResult(true, newer, cleanLatest, htmlUrl);
+        return new UpdateCheckResult(true, newer, cleanLatest, htmlUrl, installerUrl);
     }
 
     public static async Task<UpdateCheckResult> CheckLatestAsync(
@@ -85,21 +142,65 @@ public static class UpdateChecker
     {
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
             using var req = new HttpRequestMessage(HttpMethod.Get, apiUrl);
             req.Headers.TryAddWithoutValidation("User-Agent", $"AkisLink/{currentVersion}");
             req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
-            using var resp = await http.SendAsync(req, ct);
+            using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
-                return new UpdateCheckResult(false, false, "", "", $"HTTP {(int)resp.StatusCode}");
+                return new UpdateCheckResult(false, false, "", "", "", $"HTTP {(int)resp.StatusCode}");
             }
-            string json = await resp.Content.ReadAsStringAsync(ct);
+            string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             return ParseReleaseJson(currentVersion, json);
         }
         catch (Exception ex)
         {
-            return new UpdateCheckResult(false, false, "", "", ex.GetType().Name);
+            return new UpdateCheckResult(false, false, "", "", "", ex.GetType().Name);
         }
+    }
+
+    public static async Task<string> DownloadInstallerAsync(
+        string downloadUrl,
+        string version,
+        IProgress<int>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (!downloadUrl.StartsWith(TrustedDownloadPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Untrusted update download URL.");
+        }
+        string safeVer = new string(version.Where(c => char.IsLetterOrDigit(c) || c is '.' or '-').ToArray());
+        string targetPath = Path.Combine(Path.GetTempPath(), $"AkisLink-{safeVer}-setup-x64.exe");
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        using var req = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
+        req.Headers.TryAddWithoutValidation("User-Agent", $"AkisLink/{version}");
+        using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        resp.EnsureSuccessStatusCode();
+
+        long? total = resp.Content.Headers.ContentLength;
+        await using var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using var dst = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true);
+        byte[] buf = new byte[65536];
+        long readTotal = 0;
+        int lastPct = -1;
+        while (true)
+        {
+            int n = await src.ReadAsync(buf, ct).ConfigureAwait(false);
+            if (n <= 0) break;
+            await dst.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
+            readTotal += n;
+            if (total is > 0)
+            {
+                int pct = (int)Math.Min(100, (readTotal * 100L) / total.Value);
+                if (pct != lastPct)
+                {
+                    lastPct = pct;
+                    progress?.Report(pct);
+                }
+            }
+        }
+        return targetPath;
     }
 }

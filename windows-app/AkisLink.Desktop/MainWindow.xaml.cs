@@ -66,6 +66,8 @@ public partial class MainWindow : Window
     private int _autoDetectTick;
     private bool _suppressImmediateSave;
     private string _latestReleaseUrl = "";
+    private string _latestInstallerUrl = "";
+    private string _latestVersionFound = "";
     private bool _proxyModeActive;
     private string _proxyModeHost = "192.168.49.1";
     private string? _proxyModeAdbPath;
@@ -430,6 +432,7 @@ public partial class MainWindow : Window
         DataLimitLabel.Text = T("Session data limit warning / auto-disconnect", "Oturum veri sınırı uyarısı / otomatik kesme");
         AutoDisconnectLimitCheck.Content = T("Auto-disconnect when data limit is reached (otherwise warn only)", "Veri sınırına ulaşınca bağlantıyı otomatik kes (aksi halde yalnızca uyar)");
         CheckUpdatesBtn.Content = T("Check for updates", "Güncellemeleri kontrol et");
+        InstallUpdateBtn.Content = T("Download & install update", "Güncellemeyi indir ve kur");
         OpenReleaseBtn.Content = T("Open release page", "Sürüm sayfasını aç");
 
         AdvancedToggle.Content = T("Advanced connection settings", "Gelişmiş bağlantı ayarları");
@@ -1400,6 +1403,7 @@ public partial class MainWindow : Window
     private async void CheckUpdatesBtn_Click(object sender, RoutedEventArgs e)
     {
         CheckUpdatesBtn.IsEnabled = false;
+        InstallUpdateBtn.Visibility = Visibility.Collapsed;
         OpenReleaseBtn.Visibility = Visibility.Collapsed;
         UpdateStatusText.Text = T("Checking GitHub Releases…", "GitHub Sürümleri kontrol ediliyor…");
         var result = await UpdateChecker.CheckLatestAsync(_versionString);
@@ -1412,12 +1416,42 @@ public partial class MainWindow : Window
         if (result.UpdateAvailable)
         {
             _latestReleaseUrl = result.ReleaseUrl;
+            _latestInstallerUrl = result.InstallerDownloadUrl;
+            _latestVersionFound = result.LatestVersion;
             UpdateStatusText.Text = T($"New version available: v{result.LatestVersion} (current: {_versionString})", $"Yeni sürüm mevcut: v{result.LatestVersion} (mevcut: {_versionString})");
+            if (!string.IsNullOrEmpty(_latestInstallerUrl))
+            {
+                InstallUpdateBtn.Visibility = Visibility.Visible;
+            }
             OpenReleaseBtn.Visibility = Visibility.Visible;
         }
         else
         {
             UpdateStatusText.Text = T($"You are up to date (v{_versionString}).", $"Güncelsiniz (v{_versionString}).");
+        }
+    }
+    private async void InstallUpdateBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_latestInstallerUrl)) return;
+        InstallUpdateBtn.IsEnabled = false;
+        CheckUpdatesBtn.IsEnabled = false;
+        try
+        {
+            var progress = new Progress<int>(pct =>
+                UpdateStatusText.Text = T($"Downloading v{_latestVersionFound} installer… {pct}%", $"v{_latestVersionFound} kurulum dosyası indiriliyor… %{pct}"));
+            UpdateStatusText.Text = T($"Downloading v{_latestVersionFound} installer…", $"v{_latestVersionFound} kurulum dosyası indiriliyor…");
+            string setupExe = await UpdateChecker.DownloadInstallerAsync(_latestInstallerUrl, _latestVersionFound, progress);
+            UpdateStatusText.Text = T("Launching installer… AkisLink will update automatically.", "Kurulum başlatılıyor… AkisLink otomatik güncellenecek.");
+            Process.Start(new ProcessStartInfo(setupExe) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusText.Text = T($"Download failed ({ex.GetType().Name}). Use Open release page instead.", $"İndirme başarısız ({ex.GetType().Name}). Sürüm sayfasını aç'ı kullanabilirsiniz.");
+        }
+        finally
+        {
+            InstallUpdateBtn.IsEnabled = true;
+            CheckUpdatesBtn.IsEnabled = true;
         }
     }
     private void OpenReleaseBtn_Click(object sender, RoutedEventArgs e)

@@ -362,6 +362,18 @@ internal static class Program
         var badUrl = UpdateChecker.ParseReleaseJson("1.0.0",
             "{\"tag_name\":\"v2.0.0\",\"html_url\":\"javascript:alert(1)\"}");
         Assert(badUrl.Success && badUrl.ReleaseUrl == "https://github.com/mazejk/AkisLink/releases", "Non-HTTPS release URL was not sanitized");
+
+        string releasesArray = """
+            [
+              {"tag_name":"v2.0.0-preview.9","draft":true,"prerelease":true,"html_url":"https://github.com/mazejk/AkisLink/releases/tag/v2.0.0-preview.9"},
+              {"tag_name":"v2.0.0-preview.4","draft":false,"prerelease":true,"html_url":"https://github.com/mazejk/AkisLink/releases/tag/v2.0.0-preview.4",
+               "assets":[{"name":"AkisLink-2.0.0-preview.4-setup-x64.exe","browser_download_url":"https://github.com/mazejk/AkisLink/releases/download/v2.0.0-preview.4/AkisLink-2.0.0-preview.4-setup-x64.exe"}]}
+            ]
+            """;
+        var fromList = UpdateChecker.ParseReleaseJson("2.0.0-preview.3", releasesArray);
+        Assert(fromList.Success && fromList.UpdateAvailable && fromList.LatestVersion == "2.0.0-preview.4"
+               && fromList.InstallerDownloadUrl.EndsWith("-setup-x64.exe"),
+            "Failed to parse pre-release list & trusted setup-x64.exe asset URL");
     }
 
     private static void TestSessionHistoryStore()
