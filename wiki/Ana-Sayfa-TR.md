@@ -1,6 +1,6 @@
 # AkisLink Wiki (Türkçe)
 
-> **[English Wiki Home →](Home.md)** • **Geliştirici:** [mazejk](https://github.com/mazejk) • **Son Sürüm:** [v3.1.1](https://github.com/mazejk/AkisLink/releases/latest) • **Lisans:** GPL-3.0
+> **[English Wiki Home →](Home.md)** • **Geliştirici:** [mazejk](https://github.com/mazejk) • **Son Sürüm:** [v3.1.2](https://github.com/mazejk/AkisLink/releases/latest) • **Lisans:** GPL-3.0
 
 **AkisLink**, **Android** telefonunuzun internetini (mobil veri, Wi-Fi veya telefondaki aktif VPN) root gerektirmeden **Wi-Fi Direct**, **USB Doğrudan (ADB'siz)** veya **USB ADB** üzerinden **Windows** bilgisayarınıza ve diğer cihazlara (**iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, Akıllı TV**) paylaşan ücretsiz, açık kaynaklı bir internet paylaşım çözümüdür. **Uzak bir VPN sunucusu kullanılmaz**; isteğe bağlı **ByeDPI** engel aşma motoru doğrudan telefonunuzda çalışır.
 

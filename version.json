@@ -1,7 +1,7 @@
 {
-  "version": "3.1.1",
-  "versionCode": 20,
-  "assemblyVersion": "3.1.1.20",
+  "version": "3.1.2",
+  "versionCode": 21,
+  "assemblyVersion": "3.1.2.21",
   "channel": "stable",
   "singBoxVersion": "1.14.2",
   "singBoxRevision": "af6e64c3b69e6132ebaee0e1a3d24e93903f6709"

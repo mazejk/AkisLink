@@ -1,8 +1,8 @@
 ; AkisLink Native Windows Installer (Inno Setup 6)
-; Compile with: iscc /DAppVersion=3.1.1 /DSourceDir=... /DOutputDir=... packaging\AkisLink.iss
+; Compile with: iscc /DAppVersion=3.1.2 /DSourceDir=... /DOutputDir=... packaging\AkisLink.iss
 
 #ifndef AppVersion
-  #define AppVersion "3.1.1"
+  #define AppVersion "3.1.2"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\releases\stage"

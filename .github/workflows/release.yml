@@ -138,12 +138,13 @@ jobs:
         run: |
           mkdir -p release-android
           if [ -n "$AKISLINK_SIGNING_STORE_BASE64" ] && [ -n "$AKISLINK_SIGNING_PASSWORD" ]; then
-            echo "$AKISLINK_SIGNING_STORE_BASE64" | base64 --decode > /tmp/akislink-release.p12
+            printf '%s' "$AKISLINK_SIGNING_STORE_BASE64" | tr -d ' \t\r\n' | base64 --decode > /tmp/akislink-release.p12
             export AKISLINK_SIGNING_STORE=/tmp/akislink-release.p12
             export AKISLINK_SIGNING_ALIAS="${AKISLINK_SIGNING_ALIAS:-splitwire}"
             ./android/gradlew -p android assembleRelease --console=plain --no-daemon
             APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
             APK_OUT="release-android/AkisLink-${RELEASE_VER}.apk"
+            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$APK_SRC"
           else
             ./android/gradlew -p android assembleDebug --console=plain --no-daemon
             APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
@@ -217,6 +218,8 @@ jobs:
           3. **Bağlanın:** **Wi-Fi**, **USB Doğrudan (ADB'siz, en hızlı)** veya **USB ADB** seçip bağlanın.
 
           ### Highlights (v${VER})
+          - **Signed Release Android APK (Seamless In-Place Updates):**
+            - Android APKs are now built as R8-minified, permanently signed release builds (\`AkisLink-${VER}.apk\`, package \`app.akislink.hotspot.release\`). If upgrading from an earlier debug APK (\`AkisLink-*-android.apk\`), uninstall the old debug build once — all future releases will update cleanly in-place with zero package-conflict errors.
           - **Automatic Phone Wi-Fi Connection (Windows):**
             - **1-Click Wi-Fi Auto-Join:** Clicking **Connect** (in both Full TUN and No-Admin System Proxy modes) now automatically joins your saved phone Wi-Fi profile (\`DIRECT-AL-*\`) — even when disconnected or switching from another Wi-Fi network — and actively scans/joins during \`WAIT_WIFI\` if you click Connect before starting phone sharing.
             - **One-Time \`Join Wi-Fi…\` Save & Connect:** Saves the phone hotspot as an all-user Windows WLAN profile with \`<connectionMode>auto</connectionMode>\` enabled by default and immediately starts AkisLink routing in one step.
