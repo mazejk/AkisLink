@@ -394,6 +394,70 @@ internal static class Program
         Assert(xml.Contains("pass&lt;word&gt;&amp;123"), "Passphrase XML escaping missing");
         Assert(xml.Contains("<authentication>WPA2PSK</authentication>"), "WPA2PSK auth missing");
         Assert(xml.Contains("<connectionMode>manual</connectionMode>"), "Manual connectionMode missing");
+
+        string autoXml = WlanNative.BuildWpa2ProfileXml("DIRECT-AL-AutoNet", "Secret1234", autoConnect: true);
+        Assert(autoXml.Contains("<connectionMode>auto</connectionMode>"), "Auto connectionMode missing when autoConnect=true");
+
+        // Profile name matching (exact + Windows auto-numbered duplicate profile + strict rejection).
+        Assert(WlanNative.MatchSavedProfileName("DIRECT-AL-AkisLink", ["Home", "DIRECT-AL-AkisLink 2", "DIRECT-AL-AkisLink"]) == "DIRECT-AL-AkisLink",
+            "Exact profile match should take precedence over suffixed match");
+        Assert(WlanNative.MatchSavedProfileName("DIRECT-AL-AkisLink", ["Home", "DIRECT-AL-AkisLink 2"]) == "DIRECT-AL-AkisLink 2",
+            "Windows auto-numbered profile match failed");
+        Assert(WlanNative.MatchSavedProfileName("DIRECT-AL-AkisLink", ["DIRECT-AL-AkisLink Other", "DIRECT-AL-AkisLink2"]) == null,
+            "Unrelated profile name should not match");
+
+        // Deterministic 628-byte WLAN_AVAILABLE_NETWORK struct layout verification.
+        IntPtr mem = System.Runtime.InteropServices.Marshal.AllocHGlobal(628);
+        try
+        {
+            byte[] zeros = new byte[628];
+            System.Runtime.InteropServices.Marshal.Copy(zeros, 0, mem, 628);
+            byte[] profBytes = Encoding.Unicode.GetBytes("DIRECT-AL-AkisLink 2\0");
+            System.Runtime.InteropServices.Marshal.Copy(profBytes, 0, mem, profBytes.Length);
+            byte[] ssidBytes = Encoding.UTF8.GetBytes("DIRECT-AL-AkisLink");
+            System.Runtime.InteropServices.Marshal.WriteInt32(mem, 512, ssidBytes.Length);
+            System.Runtime.InteropServices.Marshal.Copy(ssidBytes, 0, IntPtr.Add(mem, 516), ssidBytes.Length);
+            System.Runtime.InteropServices.Marshal.WriteInt32(mem, 552, 1); // uNumberOfBssids = 1
+            System.Runtime.InteropServices.Marshal.WriteInt32(mem, 604, 88); // wlanSignalQuality = 88
+            System.Runtime.InteropServices.Marshal.WriteInt32(mem, 620, 2); // WLAN_AVAILABLE_NETWORK_HAS_PROFILE
+            Guid testGuid = Guid.NewGuid();
+            var parsed = WlanNative.ParseAvailableNetworkEntry(mem, testGuid, "Wi-Fi");
+            Assert(parsed != null && parsed.Ssid == "DIRECT-AL-AkisLink" && parsed.ProfileName == "DIRECT-AL-AkisLink 2"
+                   && parsed.HasProfile && !parsed.IsConnected && parsed.SignalQuality == 88 && parsed.InterfaceGuid == testGuid,
+                "WLAN_AVAILABLE_NETWORK binary entry decoding mismatch");
+
+            // Non-broadcasting (bssCount=0) and disconnected entry should be ignored.
+            System.Runtime.InteropServices.Marshal.WriteInt32(mem, 552, 0);
+            Assert(WlanNative.ParseAvailableNetworkEntry(mem, testGuid, "Wi-Fi") == null,
+                "Non-broadcasting ghost network should be skipped");
+        }
+        finally
+        {
+            System.Runtime.InteropServices.Marshal.FreeHGlobal(mem);
+        }
+
+        // Live non-destructive WLAN API checks (safe both with and without Wi-Fi adapter / Location permission).
+        var ifaces = WlanNative.GetWifiInterfaces();
+        int totalProfiles = 0;
+        foreach (var iface in ifaces)
+        {
+            var profs = WlanNative.GetSavedProfileNames(iface.InterfaceGuid);
+            totalProfiles += profs.Length;
+            Assert(profs.All(p => !string.IsNullOrWhiteSpace(p) && p.Length <= 255), "Decoded invalid WLAN profile name");
+        }
+        var available = WlanNative.GetAvailableNetworks();
+        foreach (var net in available)
+        {
+            Assert(net.Ssid.Length is >= 1 and <= 32, $"Decoded out-of-range SSID length: {net.Ssid.Length}");
+            Assert(net.SignalQuality <= 100, $"Decoded out-of-range signal quality: {net.SignalQuality}");
+        }
+        Console.WriteLine($"       (live WLAN: {ifaces.Length} adapter(s), {available.Length} visible network(s), {totalProfiles} saved profile(s))");
+
+        const string nonexistent = "__akislink_nonexistent_test_ssid__";
+        Assert(!WlanNative.HasSavedProfile(nonexistent), "Nonexistent SSID unexpectedly reported saved profile");
+        var (ok, detail) = WlanNative.ConnectToSavedProfile(nonexistent);
+        Assert(!ok && (detail == "NO_SAVED_PROFILE" || detail == "NO_WIFI_ADAPTER" || detail.StartsWith("WLAN_OPEN_", StringComparison.Ordinal)),
+            $"Unexpected ConnectToSavedProfile result for nonexistent SSID: ok={ok}, detail={detail}");
     }
 
     private static async Task TestStunDoctorAsync()

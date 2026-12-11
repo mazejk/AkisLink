@@ -249,8 +249,15 @@ public sealed class RoutingController : IDisposable
                 }
                 UpdateStatus("WAIT_WIFI", "", 0, 0, "", "", settings.ConnectionFingerprint());
                 DateTime deadline = DateTime.UtcNow.AddMinutes(10);
-                WifiInterfaceStatus? matched = null;
-                while ((matched = FindConnectedHotspot(settings.Ssid, settings.InterfaceAlias)) == null)
+                WifiInterfaceStatus? matched = FindConnectedHotspot(settings.Ssid, settings.InterfaceAlias);
+                if (matched == null)
+                {
+                    // Immediately attempt to join a saved Windows Wi-Fi profile before entering the wait loop.
+                    WlanNative.ConnectToSavedProfile(settings.Ssid, settings.InterfaceAlias, skipIfConnecting: true);
+                }
+                DateTime lastJoinAttemptUtc = DateTime.UtcNow;
+                DateTime lastScanUtc = DateTime.MinValue;
+                while (matched == null)
                 {
                     if (DateTime.UtcNow >= deadline)
                     {
@@ -258,6 +265,25 @@ public sealed class RoutingController : IDisposable
                         return;
                     }
                     await Task.Delay(600, ct).ConfigureAwait(false);
+                    matched = FindConnectedHotspot(settings.Ssid, settings.InterfaceAlias);
+                    if (matched != null) break;
+
+                    DateTime now = DateTime.UtcNow;
+                    if ((now - lastJoinAttemptUtc).TotalSeconds >= 5)
+                    {
+                        var avail = WlanNative.GetAvailableNetworks(settings.InterfaceAlias);
+                        bool targetVisible = avail.Any(n => string.Equals(n.Ssid, settings.Ssid, StringComparison.Ordinal));
+                        if (targetVisible || avail.Length == 0)
+                        {
+                            WlanNative.ConnectToSavedProfile(settings.Ssid, settings.InterfaceAlias, skipIfConnecting: true);
+                            lastJoinAttemptUtc = now;
+                        }
+                        if (!targetVisible && (now - lastScanUtc).TotalSeconds >= 15)
+                        {
+                            WlanNative.RequestWifiScan(settings.InterfaceAlias);
+                            lastScanUtc = now;
+                        }
+                    }
                 }
                 resolvedAdapter = string.IsNullOrWhiteSpace(matched.AdapterName)
                     ? (settings.InterfaceAlias == "Auto" ? "Wi-Fi" : settings.InterfaceAlias)

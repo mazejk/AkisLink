@@ -46,7 +46,19 @@ public sealed class WifiInterfaceStatus
     public string Description { get; set; } = "";
     public string AdapterName { get; set; } = "";
     public bool IsConnected { get; set; }
+    public bool IsConnecting { get; set; }
     public string Ssid { get; set; } = "";
+}
+
+public sealed class AvailableWifiNetwork
+{
+    public string Ssid { get; init; } = "";
+    public string ProfileName { get; init; } = "";
+    public bool HasProfile { get; init; }
+    public bool IsConnected { get; init; }
+    public uint SignalQuality { get; init; }
+    public Guid InterfaceGuid { get; init; }
+    public string AdapterName { get; init; } = "";
 }
 
 public sealed class PipeCommand

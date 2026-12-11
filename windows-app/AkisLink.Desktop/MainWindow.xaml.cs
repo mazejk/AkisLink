@@ -84,6 +84,10 @@ public partial class MainWindow : Window
     private bool _dataLimitWarned;
     private bool _autoDetectBusy;
     private int _autoDetectTick;
+    private DateTime _lastWifiAutoJoinAttemptUtc = DateTime.MinValue;
+    private DateTime _lastWifiScanUtc = DateTime.MinValue;
+    private DateTime _lastWaitWifiJoinUtc = DateTime.MinValue;
+    private int _waitWifiJoinBusy;
     private bool _suppressImmediateSave;
     private string _latestReleaseUrl = "";
     private string _latestInstallerUrl = "";
@@ -620,7 +624,7 @@ public partial class MainWindow : Window
         ThemeDarkBtn.Content = T("Dark", "Koyu");
         MinimizeToTrayCheck.Content = T("Close to tray", "Kapatınca sistem tepsisine gizle");
         StartWithWindowsCheck.Content = T("Start minimized with Windows", "Windows ile birlikte tepside başlat");
-        AutoConnectCheck.Content = T("Auto-connect when phone is detected", "Telefon algılandığında otomatik bağlan");
+        AutoConnectCheck.Content = T("Auto-join phone Wi-Fi & connect when phone is detected", "Telefon algılandığında Wi-Fi'a otomatik katıl ve bağlan");
 
         ServiceTitle.Text = simple
             ? T("One-Click Connect (No Admin Popups)", "Tek Tık Bağlantı (Yönetici Onayı Olmadan)")
@@ -676,8 +680,8 @@ public partial class MainWindow : Window
 
         GuideHeadline.Text = T("A few steps to get online", "Bağlanmak için birkaç adım");
         GuideSteps.Text = T(
-            "1. Enable mobile data on your phone and open AkisLink.\n2. Choose Wi-Fi Hotspot (wireless) or USB Cable (charges while sharing) and start sharing.\n3. For Wi-Fi, join the displayed network on Windows. For USB, plug in your cable.\n4. Click Connect in AkisLink on Windows.\n5. Click Check internet, then open your apps.",
-            "1. Telefonunuzda mobil veriyi açın ve AkisLink uygulamasını başlatın.\n2. Wi-Fi Erişim Noktası (kablosuz) veya USB Kablo (şarj ederken paylaşım) seçip paylaşımı başlatın.\n3. Wi-Fi için Windows'tan gösterilen ağa katılın; USB için kabloyu takın.\n4. Windows'ta AkisLink içinde Bağlan'a tıklayın.\n5. İnterneti kontrol et'e tıklayıp uygulamalarınızı kullanın.");
+            "1. Enable mobile data on your phone and open AkisLink.\n2. Choose Wi-Fi Hotspot (wireless) or USB Cable (charges while sharing) and start sharing.\n3. For Wi-Fi, click Join Wi-Fi… once to save the phone password — after that, Connect joins Wi-Fi automatically. For USB, plug in your cable.\n4. Click Connect in AkisLink on Windows.\n5. Click Check internet, then open your apps.",
+            "1. Telefonunuzda mobil veriyi açın ve AkisLink uygulamasını başlatın.\n2. Wi-Fi Erişim Noktası (kablosuz) veya USB Kablo (şarj ederken paylaşım) seçip paylaşımı başlatın.\n3. Wi-Fi için parolayı kaydetmek üzere bir kez Wi-Fi'a katıl…'a tıklayın — sonrasında Bağlan Wi-Fi ağına otomatik katılır. USB için kabloyu takın.\n4. Windows'ta AkisLink içinde Bağlan'a tıklayın.\n5. İnterneti kontrol et'e tıklayıp uygulamalarınızı kullanın.");
         GuideCardTitle.Text = T("What AkisLink does", "AkisLink ne yapar");
         GuideCardBody.Text = T(
             "Windows creates a temporary network adapter. Your phone forwards TCP and UDP directly through mobile data with no remote VPN server. Optional DPI bypass runs on the phone; Data Saver pauses Windows Update & OneDrive while connected.",
@@ -869,6 +873,7 @@ public partial class MainWindow : Window
             _ulSamples.Clear();
             _dataLimitWarned = false;
             _lastSessionGen = gen;
+            if (!string.IsNullOrEmpty(gen)) ValidationText.Text = "";
         }
 
         string sessionTotal = "";
@@ -982,6 +987,12 @@ public partial class MainWindow : Window
         {
             _linkReadyEn = "";
             _linkReadyTr = "";
+            if (_pending && !_proxyModeActive && !_smokeTest
+                && _settings.ConnectionMode == "wifi"
+                && liveStatus?.Phase == "WAIT_WIFI")
+            {
+                TryUserSessionWifiJoinDuringWait();
+            }
         }
 
         UpdateUiState(sessionTotal);
@@ -1063,8 +1074,57 @@ public partial class MainWindow : Window
             else
             {
                 string targetSsid = _settings.Ssid;
-                detected = !string.IsNullOrWhiteSpace(targetSsid) && WlanNative.GetWifiInterfaces().Any(w =>
-                    w.IsConnected && string.Equals(w.Ssid, targetSsid, StringComparison.Ordinal));
+                string ifaceAlias = _settings.InterfaceAlias;
+                if (string.IsNullOrWhiteSpace(targetSsid))
+                {
+                    _manualDisconnectLatch = false;
+                    return;
+                }
+
+                var (isConnected, isVisible, anyOtherConnected, anyConnecting, hasSavedProfile) = await Task.Run(() =>
+                {
+                    var ifaces = WlanNative.GetWifiInterfaces();
+                    bool onTarget = ifaces.Any(w => w.IsConnected && string.Equals(w.Ssid, targetSsid, StringComparison.Ordinal));
+                    if (onTarget) return (true, true, false, false, true);
+
+                    bool otherConn = ifaces.Any(w => w.IsConnected);
+                    bool connecting = ifaces.Any(w => w.IsConnecting);
+                    var avail = WlanNative.GetAvailableNetworks(ifaceAlias);
+                    var match = avail.FirstOrDefault(n => string.Equals(n.Ssid, targetSsid, StringComparison.Ordinal));
+                    bool visible = match != null;
+                    bool saved = visible && (match!.HasProfile || WlanNative.HasSavedProfile(targetSsid, ifaceAlias));
+                    return (false, visible, otherConn, connecting, saved);
+                });
+
+                if (isConnected)
+                {
+                    detected = true;
+                }
+                else
+                {
+                    DateTime now = DateTime.UtcNow;
+                    if (!isVisible)
+                    {
+                        _manualDisconnectLatch = false;
+                        if (!anyOtherConnected && !anyConnecting && (now - _lastWifiScanUtc).TotalSeconds >= 18)
+                        {
+                            _lastWifiScanUtc = now;
+                            _ = Task.Run(() => WlanNative.RequestWifiScan(ifaceAlias));
+                        }
+                        return;
+                    }
+
+                    // Phone hotspot is visible in range: auto-join only when Windows Wi-Fi is idle
+                    // so we never hijack an active home/campus Wi-Fi connection without user action.
+                    if (!_manualDisconnectLatch && !_active && !_pending
+                        && !anyOtherConnected && !anyConnecting && hasSavedProfile
+                        && (now - _lastWifiAutoJoinAttemptUtc).TotalSeconds >= 10)
+                    {
+                        _lastWifiAutoJoinAttemptUtc = now;
+                        await Task.Run(() => WlanNative.ConnectToSavedProfile(targetSsid, ifaceAlias, skipIfConnecting: true));
+                    }
+                    return;
+                }
             }
 
             if (!detected)
@@ -1221,7 +1281,7 @@ public partial class MainWindow : Window
                 ? T("Plug in your USB cable, enable USB Tethering on your phone, and start USB Direct in the phone app.", "USB kablosunu takın, telefonda USB İnternet Paylaşımı'nı açın ve telefon uygulamasında USB Doğrudan'ı başlatın.")
                 : isUsbAdb
                     ? T("Plug in your phone over USB and start USB ADB in the phone app.", "Telefonu USB ile bağlayın ve telefon uygulamasında USB ADB'yi başlatın.")
-                    : T("Join your phone's Wi-Fi network to finish connecting.", "Bağlantıyı tamamlamak için telefonunuzun Wi-Fi ağına katılın.");
+                    : T("Joining your phone's Wi-Fi network and starting routing…", "Telefonunuzun Wi-Fi ağına katılınıyor ve yönlendirme başlatılıyor…");
         }
         else
         {
@@ -1234,7 +1294,7 @@ public partial class MainWindow : Window
                     ? T("Turn on USB Tethering on your phone, start sharing there, and click Connect.", "Telefonda USB İnternet Paylaşımı'nı ve paylaşımı açıp Bağlan'a tıklayın.")
                     : isUsbAdb
                         ? T("Start USB ADB on your phone, plug in the cable, and click Connect.", "Telefonda USB ADB'yi başlatın, kabloyu takıp Bağlan'a tıklayın.")
-                        : T("Start sharing on your phone, join its Wi-Fi, and click Connect.", "Telefonda paylaşımı başlatın, Wi-Fi ağına katılıp Bağlan'a tıklayın.");
+                        : T("Start sharing on your phone and click Connect — AkisLink joins saved phone Wi-Fi automatically.", "Telefonda paylaşımı başlatın ve Bağlan'a tıklayın — AkisLink kayıtlı telefon Wi-Fi ağına otomatik katılır.");
         }
 
         string actionLabel = _active
@@ -1407,6 +1467,7 @@ public partial class MainWindow : Window
         _linkProbeBusy = true;
         string mode = _settings.ConnectionMode;
         string targetSsid = _settings.Ssid;
+        string ifaceAlias = _settings.InterfaceAlias;
         string adbPref = _settings.AdbPath;
         _ = Task.Run(async () =>
         {
@@ -1453,17 +1514,51 @@ public partial class MainWindow : Window
                     }
                     else
                     {
-                        var otherAkis = ifaces.FirstOrDefault(w =>
-                            w.IsConnected && (w.Ssid.StartsWith("DIRECT-AL-", StringComparison.Ordinal) || w.Ssid.StartsWith("DIRECT-SW-", StringComparison.Ordinal)));
-                        if (otherAkis != null)
+                        var avail = WlanNative.GetAvailableNetworks(ifaceAlias);
+                        var visibleTarget = !string.IsNullOrWhiteSpace(targetSsid)
+                            ? avail.FirstOrDefault(n => string.Equals(n.Ssid, targetSsid, StringComparison.Ordinal))
+                            : null;
+                        if (visibleTarget != null)
                         {
-                            en = $"Phone hotspot detected ({otherAkis.Ssid}) — click Detect Wi-Fi to use it";
-                            tr = $"Telefon erişim noktası algılandı ({otherAkis.Ssid}) — kullanmak için Wi-Fi algıla'ya tıklayın";
+                            bool hasSaved = visibleTarget.HasProfile || WlanNative.HasSavedProfile(targetSsid, ifaceAlias);
+                            if (hasSaved)
+                            {
+                                en = $"✓ Phone Wi-Fi in range ({visibleTarget.Ssid}) — click Connect to auto-join";
+                                tr = $"✓ Telefon Wi-Fi kapsama alanında ({visibleTarget.Ssid}) — otomatik katılmak için Bağlan'a tıklayın";
+                                ready = true;
+                            }
+                            else
+                            {
+                                en = $"Phone Wi-Fi in range ({visibleTarget.Ssid}) — click Join Wi-Fi… once to save password";
+                                tr = $"Telefon Wi-Fi kapsama alanında ({visibleTarget.Ssid}) — parolayı kaydetmek için bir kez Wi-Fi'a katıl…'a tıklayın";
+                            }
                         }
-                        else if (UsbNetworkNative.FindActiveUsbRndisAdapter() != null)
+                        else
                         {
-                            en = "USB Tethering cable detected — switch to USB Cable for max speed";
-                            tr = "USB İnternet Paylaşımı kablosu algılandı — en yüksek hız için USB Kablo'ya geçebilirsiniz";
+                            var otherAkis = ifaces.FirstOrDefault(w =>
+                                w.IsConnected && (w.Ssid.StartsWith("DIRECT-AL-", StringComparison.Ordinal) || w.Ssid.StartsWith("DIRECT-SW-", StringComparison.Ordinal)));
+                            var nearbyAkis = otherAkis == null
+                                ? avail
+                                    .Where(n => n.Ssid.StartsWith("DIRECT-AL-", StringComparison.Ordinal) || n.Ssid.StartsWith("DIRECT-SW-", StringComparison.Ordinal))
+                                    .OrderByDescending(n => n.HasProfile)
+                                    .ThenByDescending(n => n.SignalQuality)
+                                    .FirstOrDefault()
+                                : null;
+                            if (otherAkis != null)
+                            {
+                                en = $"Phone hotspot detected ({otherAkis.Ssid}) — click Detect Wi-Fi to use it";
+                                tr = $"Telefon erişim noktası algılandı ({otherAkis.Ssid}) — kullanmak için Wi-Fi algıla'ya tıklayın";
+                            }
+                            else if (nearbyAkis != null)
+                            {
+                                en = $"Phone hotspot in range ({nearbyAkis.Ssid}) — click Detect Wi-Fi to use it";
+                                tr = $"Yakında telefon erişim noktası ({nearbyAkis.Ssid}) — kullanmak için Wi-Fi algıla'ya tıklayın";
+                            }
+                            else if (UsbNetworkNative.FindActiveUsbRndisAdapter() != null)
+                            {
+                                en = "USB Tethering cable detected — switch to USB Cable for max speed";
+                                tr = "USB İnternet Paylaşımı kablosu algılandı — en yüksek hız için USB Kablo'ya geçebilirsiniz";
+                            }
                         }
                     }
                 }
@@ -1559,7 +1654,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<bool> StartConnectionAsync(bool autoInitiated = false)
+    private async Task<bool> StartConnectionAsync(bool autoInitiated = false, bool skipInitialWifiJoin = false)
     {
         if (_connectionOpInFlight || _closingInProgress) return false;
 
@@ -1598,7 +1693,37 @@ public partial class MainWindow : Window
         {
             if (_settings.RoutingMode == "proxy")
             {
-                return await StartProxyModeAsync();
+                return await StartProxyModeAsync(skipInitialWifiJoin);
+            }
+
+            if (_settings.ConnectionMode == "wifi" && !_smokeTest)
+            {
+                _lastWaitWifiJoinUtc = DateTime.UtcNow;
+                string wifiSsid = _settings.Ssid;
+                if (skipInitialWifiJoin)
+                {
+                    ValidationText.Text = T(
+                        $"Saved & joining {wifiSsid} — connecting AkisLink…",
+                        $"{wifiSsid} kaydedildi ve katılınıyor — AkisLink bağlanıyor…");
+                }
+                else
+                {
+                    string wifiAlias = _settings.InterfaceAlias;
+                    var (joinOk, joinDetail) = await Task.Run(() =>
+                        WlanNative.ConnectToSavedProfile(wifiSsid, wifiAlias, skipIfConnecting: true));
+                    if (!joinOk && joinDetail == "NO_SAVED_PROFILE" && !autoInitiated)
+                    {
+                        ValidationText.Text = T(
+                            $"No saved Windows Wi-Fi profile for {wifiSsid}. Click Join Wi-Fi… once to save the password for auto-join, or connect in Windows Wi-Fi.",
+                            $"{wifiSsid} için kayıtlı Windows Wi-Fi profili yok. Otomatik katılım için parolayı bir kez Wi-Fi'a katıl… ile kaydedin veya Windows Wi-Fi'dan bağlanın.");
+                    }
+                    else if (joinOk && joinDetail != "ALREADY_CONNECTED")
+                    {
+                        ValidationText.Text = T(
+                            $"Auto-joining Windows Wi-Fi ({wifiSsid})…",
+                            $"Windows Wi-Fi ağına otomatik katılınıyor ({wifiSsid})…");
+                    }
+                }
             }
 
             var startSettings = _settings.Clone();
@@ -1676,7 +1801,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<bool> StartProxyModeAsync()
+    private async Task<bool> StartProxyModeAsync(bool skipInitialWifiJoin = false)
     {
         CancelProxyStart();
         var startCts = new CancellationTokenSource();
@@ -1744,8 +1869,47 @@ public partial class MainWindow : Window
             }
             else
             {
-                var matched = WlanNative.GetWifiInterfaces().FirstOrDefault(w =>
-                    w.IsConnected && string.Equals(w.Ssid, ssid, StringComparison.Ordinal));
+                string ifaceAlias = _settings.InterfaceAlias;
+                static WifiInterfaceStatus? FindWifi(string targetSsid, string alias)
+                {
+                    var list = WlanNative.GetWifiInterfaces();
+                    if (!string.IsNullOrWhiteSpace(alias) && !alias.Equals("Auto", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var exact = list.FirstOrDefault(w =>
+                            w.IsConnected && string.Equals(w.Ssid, targetSsid, StringComparison.Ordinal)
+                            && w.AdapterName.Equals(alias, StringComparison.OrdinalIgnoreCase));
+                        if (exact != null) return exact;
+                    }
+                    return list.FirstOrDefault(w => w.IsConnected && string.Equals(w.Ssid, targetSsid, StringComparison.Ordinal));
+                }
+
+                var matched = await Task.Run(() => FindWifi(ssid, ifaceAlias), ct);
+                if (matched == null)
+                {
+                    if (!skipInitialWifiJoin)
+                    {
+                        var (joinOk, joinDetail) = await Task.Run(() =>
+                            WlanNative.ConnectToSavedProfile(ssid, ifaceAlias, skipIfConnecting: true), ct);
+                        if (!joinOk && joinDetail == "NO_SAVED_PROFILE")
+                        {
+                            _lastError = "WIFI_TIMEOUT";
+                            ValidationText.Text = T(
+                                $"No saved Windows Wi-Fi profile for {ssid}. Click Join Wi-Fi… once to save the password for auto-join.",
+                                $"{ssid} için kayıtlı Windows Wi-Fi profili yok. Otomatik katılım için parolayı bir kez Wi-Fi'a katıl… ile kaydedin.");
+                            _pending = false;
+                            return false;
+                        }
+                    }
+                    ValidationText.Text = T(
+                        $"Auto-joining Windows Wi-Fi ({ssid})…",
+                        $"Windows Wi-Fi ağına otomatik katılınıyor ({ssid})…");
+                    DateTime wifiDeadline = DateTime.UtcNow.AddSeconds(12);
+                    while (matched == null && DateTime.UtcNow < wifiDeadline)
+                    {
+                        await Task.Delay(400, ct);
+                        matched = await Task.Run(() => FindWifi(ssid, ifaceAlias), ct);
+                    }
+                }
                 if (matched == null)
                 {
                     _lastError = "WIFI_TIMEOUT";
@@ -1754,7 +1918,14 @@ public partial class MainWindow : Window
                 }
                 _proxyModeAdapterGuid = matched.InterfaceGuid;
                 targetHost = _settings.PhoneAddress.Trim();
-                reachable = await WindowsProxyManager.ProbeHttpProxyAsync(targetHost, 8080, ct);
+                DateTime probeDeadline = DateTime.UtcNow.AddSeconds(4);
+                while (!reachable)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    reachable = await WindowsProxyManager.ProbeHttpProxyAsync(targetHost, 8080, ct);
+                    if (reachable || DateTime.UtcNow >= probeDeadline) break;
+                    await Task.Delay(350, ct);
+                }
             }
 
             ct.ThrowIfCancellationRequested();
@@ -2532,7 +2703,7 @@ public partial class MainWindow : Window
         catch { ValidationText.Text = T("Could not open Windows Wi-Fi panel.", "Windows Wi-Fi paneli açılamadı."); }
     }
 
-    private void JoinWifiBtn_Click(object sender, RoutedEventArgs e)
+    private async void JoinWifiBtn_Click(object sender, RoutedEventArgs e)
     {
         string ssid = SsidBox.Text.Trim();
         if (!SettingsStore.IsValidSsid(ssid))
@@ -2545,8 +2716,9 @@ public partial class MainWindow : Window
         {
             Owner = this,
             Title = T("Join Phone Wi-Fi", "Telefon Wi-Fi Ağına Katıl"),
-            Width = 420,
-            Height = 230,
+            Width = 430,
+            MinHeight = 230,
+            SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize,
             Background = (System.Windows.Media.Brush)Resources["Canvas"],
@@ -2567,15 +2739,24 @@ public partial class MainWindow : Window
             Foreground = (System.Windows.Media.Brush)Resources["Ink"],
             BorderBrush = (System.Windows.Media.Brush)Resources["Line"],
             Padding = new Thickness(10, 8, 10, 8),
-            Margin = new Thickness(0, 0, 0, 14)
+            Margin = new Thickness(0, 0, 0, 10)
         };
         panel.Children.Add(pwdBox);
+        var autoJoinCheck = new System.Windows.Controls.CheckBox
+        {
+            Content = T("Remember network & connect automatically", "Ağı hatırla ve otomatik bağlan"),
+            IsChecked = true,
+            Foreground = (System.Windows.Media.Brush)Resources["Ink"],
+            Margin = new Thickness(0, 0, 0, 14)
+        };
+        panel.Children.Add(autoJoinCheck);
         var btnRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
-        var cancel = new System.Windows.Controls.Button { Content = T("Cancel", "İptal"), Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 8, 0) };
+        var cancel = new System.Windows.Controls.Button { Content = T("Cancel", "İptal"), IsCancel = true, Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 8, 0) };
         cancel.Click += (_, _) => dlg.DialogResult = false;
         var join = new System.Windows.Controls.Button
         {
-            Content = T("Join network", "Ağa katıl"),
+            Content = T("Join & Connect", "Katıl ve Bağlan"),
+            IsDefault = true,
             Padding = new Thickness(14, 7, 14, 7),
             Background = (SolidColorBrush)new BrushConverter().ConvertFromString("#1277C7")!,
             Foreground = System.Windows.Media.Brushes.White
@@ -2585,6 +2766,7 @@ public partial class MainWindow : Window
         btnRow.Children.Add(join);
         panel.Children.Add(btnRow);
         dlg.Content = panel;
+        dlg.Loaded += (_, _) => pwdBox.Focus();
         bool? joined;
         _modalDialogOpen = true;
         try { joined = dlg.ShowDialog(); }
@@ -2596,10 +2778,25 @@ public partial class MainWindow : Window
             ValidationText.Text = T("WPA2 password must be 8 to 63 characters.", "WPA2 parolası 8 ile 63 karakter arasında olmalıdır.");
             return;
         }
-        var (ok, detail) = WlanNative.ConnectToWifi(ssid, pass, _settings.InterfaceAlias);
-        ValidationText.Text = ok
-            ? T($"Connecting Windows Wi-Fi to {ssid}… Click Connect once joined.", $"Windows Wi-Fi {ssid} ağına bağlanıyor… Katılınca Bağlan'a tıklayın.")
-            : T($"Could not join {ssid} ({detail}). Try Open Wi-Fi instead.", $"{ssid} ağına katılınamadı ({detail}). Bunun yerine Wi-Fi aç'ı deneyin.");
+        bool rememberAuto = autoJoinCheck.IsChecked == true;
+        _settings.Ssid = ssid;
+        SaveCurrentSettings();
+        string ifaceAlias = _settings.InterfaceAlias;
+        ValidationText.Text = T($"Saving profile & joining {ssid}…", $"Profil kaydediliyor ve {ssid} ağına katılınıyor…");
+        var (ok, detail) = await Task.Run(() => WlanNative.ConnectToWifi(ssid, pass, ifaceAlias, autoConnect: rememberAuto));
+        if (!ok)
+        {
+            ValidationText.Text = T($"Could not join {ssid} ({detail}). Try Open Wi-Fi instead.", $"{ssid} ağına katılınamadı ({detail}). Bunun yerine Wi-Fi aç'ı deneyin.");
+            return;
+        }
+        if (!_active && !_pending && !_connectionOpInFlight)
+        {
+            await StartConnectionAsync(autoInitiated: false, skipInitialWifiJoin: true);
+        }
+        else
+        {
+            ValidationText.Text = T($"Connecting Windows Wi-Fi to {ssid}…", $"Windows Wi-Fi {ssid} ağına bağlanıyor…");
+        }
     }
 
     private void PickAppsBtn_Click(object sender, RoutedEventArgs e)
@@ -2642,12 +2839,60 @@ public partial class MainWindow : Window
             SsidBox.Text = found.Ssid;
             _settings.Ssid = found.Ssid;
             SaveCurrentSettings();
-            ValidationText.Text = T("Detected phone hotspot: ", "Algılanan telefon erişim noktası: ") + found.Ssid;
+            ValidationText.Text = T("Detected connected phone hotspot: ", "Bağlı telefon erişim noktası algılandı: ") + found.Ssid;
+            return;
+        }
+
+        var nearby = WlanNative.GetAvailableNetworks(_settings.InterfaceAlias)
+            .Where(n => n.Ssid.StartsWith("DIRECT-AL-", StringComparison.Ordinal) || n.Ssid.StartsWith("DIRECT-SW-", StringComparison.Ordinal))
+            .OrderByDescending(n => n.HasProfile)
+            .ThenByDescending(n => n.SignalQuality)
+            .FirstOrDefault();
+        if (nearby != null)
+        {
+            SsidBox.Text = nearby.Ssid;
+            _settings.Ssid = nearby.Ssid;
+            SaveCurrentSettings();
+            bool hasProfile = nearby.HasProfile || WlanNative.HasSavedProfile(nearby.Ssid, _settings.InterfaceAlias);
+            ValidationText.Text = hasProfile
+                ? T($"Detected phone hotspot in range: {nearby.Ssid} (saved — click Connect to auto-join).", $"Yakında telefon erişim noktası algılandı: {nearby.Ssid} (kayıtlı — otomatik katılmak için Bağlan'a tıklayın).")
+                : T($"Detected phone hotspot in range: {nearby.Ssid}. Click Join Wi-Fi… once to save its password.", $"Yakında telefon erişim noktası algılandı: {nearby.Ssid}. Parolasını kaydetmek için bir kez Wi-Fi'a katıl…'a tıklayın.");
         }
         else
         {
-            ValidationText.Text = T("No DIRECT-AL-* phone hotspot is currently connected. Join it in Windows Wi-Fi first.", "Şu anda bağlı DIRECT-AL-* telefon erişim noktası yok. Önce Windows Wi-Fi'dan bağlanın.");
+            WlanNative.RequestWifiScan(_settings.InterfaceAlias);
+            ValidationText.Text = T("No DIRECT-AL-* phone hotspot found yet. Start sharing on your phone and click Detect Wi-Fi again.", "Henüz DIRECT-AL-* telefon erişim noktası bulunamadı. Telefonda paylaşımı başlatıp tekrar Wi-Fi algıla'ya tıklayın.");
         }
+    }
+
+    private void TryUserSessionWifiJoinDuringWait()
+    {
+        DateTime now = DateTime.UtcNow;
+        if ((now - _lastWaitWifiJoinUtc).TotalSeconds < 5) return;
+        string targetSsid = _settings.Ssid;
+        string ifaceAlias = _settings.InterfaceAlias;
+        if (!SettingsStore.IsValidSsid(targetSsid)) return;
+        if (Interlocked.CompareExchange(ref _waitWifiJoinBusy, 1, 0) != 0) return;
+        _lastWaitWifiJoinUtc = now;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var ifaces = WlanNative.GetWifiInterfaces();
+                if (ifaces.Any(w => w.IsConnected && string.Equals(w.Ssid, targetSsid, StringComparison.Ordinal))) return;
+                if (ifaces.Any(w => w.IsConnecting)) return;
+                var avail = WlanNative.GetAvailableNetworks(ifaceAlias);
+                if (avail.Length == 0 || avail.Any(n => string.Equals(n.Ssid, targetSsid, StringComparison.Ordinal)))
+                {
+                    WlanNative.ConnectToSavedProfile(targetSsid, ifaceAlias, skipIfConnecting: true);
+                }
+            }
+            catch { }
+            finally
+            {
+                Interlocked.Exchange(ref _waitWifiJoinBusy, 0);
+            }
+        });
     }
 
     private async void ActionBtn_Click(object sender, RoutedEventArgs e)
