@@ -119,7 +119,7 @@ public static class UpdateChecker
         if (!Uri.TryCreate(htmlUrl, UriKind.Absolute, out var parsed)
             || !parsed.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
         {
-            htmlUrl = "https://github.com/mazejk/AkisLink/releases";
+            htmlUrl = "https://github.com/mazejk/FCarriers/releases";
         }
 
         string installerUrl = "";

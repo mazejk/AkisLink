@@ -74,5 +74,5 @@ adb shell am broadcast -a io.github.dovecoteescapee.byedpi.ACTION_START -p app.a
 
 ## 1-Click Updates
 
-- **Windows:** Go to **Settings → Data Limit & Updates → Check for updates**. FCarriers queries GitHub Releases directly (verifying downloads come exclusively from `https://github.com/mazejk/AkisLink/releases/download/`). When a newer version is available, click **Download & install update** — FCarriers downloads the installer with live progress, stops the running app/service cleanly, upgrades in place, and relaunches automatically!
+- **Windows:** Go to **Settings → Data Limit & Updates → Check for updates**. FCarriers queries GitHub Releases directly (verifying downloads come exclusively from `https://github.com/mazejk/FCarriers/releases/download/`). When a newer version is available, click **Download & install update** — FCarriers downloads the installer with live progress, stops the running app/service cleanly, upgrades in place, and relaunches automatically!
 - **Android:** Open **Help → Check for updates (GitHub Releases)** to jump straight to the latest APK on GitHub.

@@ -1,6 +1,6 @@
 # FCarriers
 
-**Author:** [mazejk](https://github.com/mazejk) *(formerly AkisLink)* • **Latest Release:** [FCarriers](https://github.com/mazejk/AkisLink/releases/latest) • **Wiki:** [English](wiki/Home.md) / [Türkçe](wiki/Ana-Sayfa-TR.md) ([GitHub Wiki](https://github.com/mazejk/AkisLink/wiki))
+**Author:** [mazejk](https://github.com/mazejk) *(formerly AkisLink)* • **Latest Release:** [FCarriers](https://github.com/mazejk/FCarriers/releases/latest) • **Wiki:** [English](wiki/Home.md) / [Türkçe](wiki/Ana-Sayfa-TR.md) ([GitHub Wiki](https://github.com/mazejk/FCarriers/wiki))
 
 Rootless phone-to-PC (and multi-device) mobile internet sharing over **Wi-Fi Direct**, **USB Direct (No ADB)**, or **USB ADB**, with built-in **Ad & Tracker Blocker** and live-switchable **ByeDPI** DPI bypass. No remote VPN server is used.
 
@@ -9,7 +9,7 @@ Rootless phone-to-PC (and multi-device) mobile internet sharing over **Wi-Fi Dir
 
 ## Downloads
 
-Visit **[GitHub Releases](https://github.com/mazejk/AkisLink/releases/latest)** to download:
+Visit **[GitHub Releases](https://github.com/mazejk/FCarriers/releases/latest)** to download:
 
 - **Windows 1-Click Installer (`FCarriers-*-setup-x64.exe`)** — Recommended. Self-contained (no `.NET` or separate `sing-box.exe` download needed). Optionally installs the Background Routing Service to eliminate repeated UAC prompts and migrates older AkisLink settings automatically.
 - **Windows Portable ZIP (`FCarriers-*-windows-portable-x64.zip`)** — Extract and run `FCarriers.exe` directly with no installation.

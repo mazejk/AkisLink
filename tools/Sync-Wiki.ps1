@@ -1,5 +1,5 @@
 param(
-    [string]$WikiUrl = 'https://github.com/mazejk/AkisLink.wiki.git'
+    [string]$WikiUrl = 'https://github.com/mazejk/FCarriers.wiki.git'
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot
@@ -9,7 +9,7 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ("akislink-wiki-" + [Guid]::NewGuid(
 try {
     git clone $WikiUrl $tmp
     if ($LASTEXITCODE -ne 0) {
-        throw "Could not clone $WikiUrl. Make sure GitHub Wiki is enabled and initialized with at least one page at https://github.com/mazejk/AkisLink/wiki first."
+        throw "Could not clone $WikiUrl. Make sure GitHub Wiki is enabled and initialized with at least one page at https://github.com/mazejk/FCarriers/wiki first."
     }
     Get-ChildItem -Path $tmp -Filter '*.md' | Remove-Item -Force
     Copy-Item -Path (Join-Path $wikiSource '*.md') -Destination $tmp -Force

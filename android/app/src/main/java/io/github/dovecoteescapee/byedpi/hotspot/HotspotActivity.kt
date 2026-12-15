@@ -927,9 +927,9 @@ class HotspotActivity : Activity() {
         button(diagnosticCard, t("Open app permissions / battery settings", "Uygulama izinlerini / pil ayarlarını aç")) { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))) }
         button(diagnosticCard, t("Check for updates (GitHub Releases)", "Güncellemeleri kontrol et (GitHub Sürümleri)")) {
             runCatching {
-                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/mazejk/AkisLink/releases")))
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/mazejk/FCarriers/releases")))
             }.onFailure {
-                toast(t("Open https://github.com/mazejk/AkisLink/releases in your browser.", "Tarayıcınızda https://github.com/mazejk/AkisLink/releases adresini açın."))
+                toast(t("Open https://github.com/mazejk/FCarriers/releases in your browser.", "Tarayıcınızda https://github.com/mazejk/FCarriers/releases adresini açın."))
             }
         }
         label(diagnosticCard, "FCarriers v${BuildConfig.VERSION_NAME} • Author: mazejk", 13f)

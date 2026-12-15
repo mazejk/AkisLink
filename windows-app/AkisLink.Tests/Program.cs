@@ -537,7 +537,7 @@ internal static class Program
 
         var badUrl = UpdateChecker.ParseReleaseJson("1.0.0",
             "{\"tag_name\":\"v2.0.0\",\"html_url\":\"javascript:alert(1)\"}");
-        Assert(badUrl.Success && badUrl.ReleaseUrl == "https://github.com/mazejk/AkisLink/releases", "Non-HTTPS release URL was not sanitized");
+        Assert(badUrl.Success && badUrl.ReleaseUrl == "https://github.com/mazejk/FCarriers/releases", "Non-HTTPS release URL was not sanitized");
 
         string releasesArray = """
             [

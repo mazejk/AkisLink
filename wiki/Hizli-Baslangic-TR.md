@@ -18,7 +18,7 @@
 
 ## 1. Adım: İndirme
 
-En güncel sürümü **[GitHub Releases](https://github.com/mazejk/AkisLink/releases/latest)** sayfasından indirin:
+En güncel sürümü **[GitHub Releases](https://github.com/mazejk/FCarriers/releases/latest)** sayfasından indirin:
 
 - **Windows (Önerilen — Tek Tık Kurulum):** `FCarriers-3.0.0-setup-x64.exe`
 - **Windows (Kurulumsuz / Taşınabilir ZIP):** `FCarriers-3.0.0-windows-portable-x64.zip`

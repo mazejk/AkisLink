@@ -18,7 +18,7 @@ Get connected with FCarriers in under 2 minutes.
 
 ## Step 1: Download FCarriers
 
-Download the latest release from **[GitHub Releases](https://github.com/mazejk/AkisLink/releases/latest)**:
+Download the latest release from **[GitHub Releases](https://github.com/mazejk/FCarriers/releases/latest)**:
 
 - **Windows (Recommended):** `FCarriers-3.0.0-setup-x64.exe` — 1-click installer.
 - **Windows (Portable, no install):** `FCarriers-3.0.0-windows-portable-x64.zip` — extract anywhere and run `FCarriers.exe`.

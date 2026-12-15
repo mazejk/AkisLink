@@ -1,6 +1,6 @@
 # AkisLink v3.0.0
 
-**Author:** mazejk (`https://github.com/mazejk/AkisLink`)
+**Author:** mazejk (`https://github.com/mazejk/FCarriers`)
 
 ## English
 

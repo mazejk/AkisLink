@@ -1,8 +1,8 @@
 # Building from Source
 
-> **[← Home](Home.md)** • **Repository:** [github.com/mazejk/AkisLink](https://github.com/mazejk/AkisLink)
+> **[← Home](Home.md)** • **Repository:** [github.com/mazejk/FCarriers](https://github.com/mazejk/FCarriers)
 
-All FCarriers binaries can be built cleanly from source with zero hidden blobs. Version metadata (`version`, `versionCode`, `assemblyVersion`, and pinned `singBoxVersion` / `singBoxRevision`) lives centrally in [`version.json`](https://github.com/mazejk/AkisLink/blob/main/version.json).
+All FCarriers binaries can be built cleanly from source with zero hidden blobs. Version metadata (`version`, `versionCode`, `assemblyVersion`, and pinned `singBoxVersion` / `singBoxRevision`) lives centrally in [`version.json`](https://github.com/mazejk/FCarriers/blob/main/version.json).
 
 ---
 
