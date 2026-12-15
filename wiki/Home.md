@@ -1,17 +1,17 @@
-# AkisLink Wiki
+# FCarriers Wiki
 
 > **[Türkçe Wiki Ana Sayfası →](Ana-Sayfa-TR.md)** • **Author:** [mazejk](https://github.com/mazejk) • **Latest Release:** [v3.1.2](https://github.com/mazejk/AkisLink/releases/latest) • **License:** GPL-3.0
 
-**AkisLink** is a free, open-source, rootless internet-sharing suite for **Android** and **Windows** (plus zero-app sharing to **iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, and Smart TVs**). It shares your phone's **Mobile Data**, **Wi-Fi (Repeater)**, or **Active Phone VPN** directly over **Wi-Fi Direct**, **USB Direct (No ADB)**, or **USB ADB**, with optional **live-switchable ByeDPI** bypass. **No remote VPN server is ever used.**
+**FCarriers** is a free, open-source, rootless internet-sharing suite for **Android** and **Windows** (plus zero-app sharing to **iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, and Smart TVs**). It shares your phone's **Mobile Data**, **Wi-Fi (Repeater)**, or **Active Phone VPN** directly over **Wi-Fi Direct**, **USB Direct (No ADB)**, or **USB ADB**, with optional **live-switchable ByeDPI** bypass. **No remote VPN server is ever used.**
 
 ---
 
-## How AkisLink Works
+## How FCarriers Works
 
 ```mermaid
 flowchart LR
     subgraph PC["Windows PC / Other Devices"]
-        A["PC Apps, Games & Voice"] --> B["AkisLink Desktop<br/>(TUN Adapter or System Proxy)"]
+        A["PC Apps, Games & Voice"] --> B["FCarriers Desktop<br/>(TUN Adapter or System Proxy)"]
         O["iPhone / Mac / Console / TV<br/>(No App Needed)"]
     end
 
@@ -31,7 +31,7 @@ flowchart LR
     U --> I(("Internet"))
 ```
 
-### Why AkisLink?
+### Why FCarriers?
 
 | Capability | Details |
 | --- | --- |

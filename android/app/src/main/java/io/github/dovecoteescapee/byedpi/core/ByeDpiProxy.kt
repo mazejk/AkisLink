@@ -17,6 +17,9 @@ class ByeDpiProxy {
 
     external fun setMobileNetwork(handle: Long)
     external fun setUseDefaultRoute(enable: Boolean)
+    external fun setBlockAds(enable: Boolean)
+    external fun getBlockedAdsCount(): Long
+    external fun resetBlockedAdsCount()
 
     suspend fun prepareProxy(preferences: ByeDpiProxyPreferences): Boolean =
         createSocket(preferences) >= 0

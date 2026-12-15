@@ -29,7 +29,7 @@ object HotspotText {
             "USB_TETHER_LOST" -> "USB cable disconnected or USB Tethering turned off." to "USB kablosu çıkarıldı veya USB internet paylaşımı kapatıldı."
             "WIFI_PERMISSION" -> "Nearby Wi-Fi permission is required. Allow it in app settings, then retry." to "Yakındaki Wi-Fi izni gerekiyor. Uygulama ayarlarından izin verip tekrar deneyin."
             "WIFI_UNSUPPORTED", "WIFI_INIT", "WIFI_SERVICE" -> "Wi-Fi Direct is unavailable. Check Wi-Fi, then retry." to "Wi-Fi Direct kullanılamıyor. Wi-Fi'ı kontrol edip tekrar deneyin."
-            "GROUP_CONFLICT" -> "Another sharing app owns Wi-Fi Direct. Stop its sharing before starting AkisLink." to "Başka bir paylaşım uygulaması Wi-Fi Direct'i kullanıyor. AkisLink'i başlatmadan önce onun paylaşımını durdurun."
+            "GROUP_CONFLICT" -> "Another sharing app owns Wi-Fi Direct. Stop its sharing before starting FCarriers." to "Başka bir paylaşım uygulaması Wi-Fi Direct'i kullanıyor. FCarriers'i başlatmadan önce onun paylaşımını durdurun."
             "NO_GROUP" -> "No existing group was found. Use normal Wi-Fi hotspot mode." to "Mevcut bir grup bulunamadı. Normal Wi-Fi erişim noktası modunu kullanın."
             "GROUP_TIMEOUT" -> "Hotspot setup timed out. Try Auto band and stop other sharing apps." to "Erişim noktası kurulumu zaman aşımına uğradı. Otomatik bandı deneyip diğer paylaşım uygulamalarını durdurun."
             "GROUP_BAND", "GROUP_CREATE" -> "This hotspot could not start. Try Auto band, check Wi-Fi and stop other sharing apps." to "Bu erişim noktası başlatılamadı. Otomatik bandı deneyin, Wi-Fi'ı kontrol edin ve diğer paylaşım uygulamalarını durdurun."

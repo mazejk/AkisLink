@@ -7,7 +7,8 @@ namespace AkisLink.Service;
 /// </summary>
 public static class ScmHost
 {
-    public const string ServiceName = "AkisLinkService";
+    public const string ServiceName = "FCarriersService";
+    public const string LegacyServiceName = "AkisLinkService";
 
     private const uint ServiceWin32OwnProcess = 0x00000010;
     private const uint ServiceStartPending = 0x00000002;

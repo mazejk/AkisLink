@@ -21,7 +21,7 @@ public sealed class SavedProfile
 public sealed class SettingsExportBundle
 {
     [JsonPropertyName("format")]
-    public string Format { get; set; } = "akislink-settings-v1";
+    public string Format { get; set; } = "fcarriers-settings-v1";
 
     [JsonPropertyName("exportedUtc")]
     public DateTime ExportedUtc { get; set; } = DateTime.UtcNow;
@@ -137,7 +137,7 @@ public static class ProfileStore
         if (root.TryGetProperty("settings", out _))
         {
             var bundle = JsonSerializer.Deserialize<SettingsExportBundle>(raw, SettingsStore.JsonOptions)
-                         ?? throw new InvalidDataException("Invalid AkisLink export bundle.");
+                         ?? throw new InvalidDataException("Invalid FCarriers export bundle.");
             bundle.Settings ??= SettingsStore.CreateDefaults();
             SettingsStore.Normalize(bundle.Settings);
             bundle.Profiles ??= [];

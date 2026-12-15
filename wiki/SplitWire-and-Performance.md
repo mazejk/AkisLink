@@ -2,7 +2,7 @@
 
 > **[← Home](Home.md)** • **[🇹🇷 Türkçe SplitWire & Performans](DPI-SplitWire-ve-Performans-TR.md#splitwire-ve-performans)**
 
-AkisLink is tuned out of the box for high throughput and low latency, and includes power-user tools to keep gaming ping steady, save cellular data, or route **only** specific apps through your phone.
+FCarriers is tuned out of the box for high throughput and low latency, and includes power-user tools to keep gaming ping steady, save cellular data, or route **only** specific apps through your phone.
 
 ---
 
@@ -10,7 +10,7 @@ AkisLink is tuned out of the box for high throughput and low latency, and includ
 
 Have fast home Ethernet/Wi-Fi for gaming and downloads, and want **only** Discord or your browser routed through your phone (with optional DPI bypass)?
 
-1. Switch Windows AkisLink to **Advanced Mode** (top-right button) → **Settings → Advanced**.
+1. Switch Windows FCarriers to **Advanced Mode** (top-right button) → **Settings → Advanced**.
 2. Set **Split-tunnel mode** to:
    **SplitWire Mode • ONLY listed apps via phone (rest stay on Wi-Fi/Ethernet)**.
 3. Add your target apps:
@@ -52,14 +52,14 @@ Under **Settings → Advanced**, click **Gaming / Low-Latency preset** (then **S
 
 ## Android Connection Stability Boost
 
-Under **Android Settings → Connection Stability**, AkisLink includes two complementary stability features to keep your PC's latency smooth while your phone is sharing:
+Under **Android Settings → Connection Stability**, FCarriers includes two complementary stability features to keep your PC's latency smooth while your phone is sharing:
 
 1. **Stability Boost** *(ON by default)*:
    - Raises the native forwarding worker thread priority (`THREAD_PRIORITY_DISPLAY`) so Android's scheduler prioritizes your forwarded packets over background phone tasks.
    - Sends a tiny 1-byte UDP keep-alive every 12 seconds over the active upstream network so the cellular modem stays warm in `RRC_CONNECTED` state instead of dropping to idle and causing 200–400 ms wake-up latency spikes during quiet browsing/gaming gaps.
 2. **Limit phone background apps (Android Data Saver)** *(1-tap shortcut)*:
-   - Opens Android's system **Data Saver / Unrestricted Data** settings directly for AkisLink.
-   - Turning on Android's system Data Saver while leaving **AkisLink unrestricted** prevents Instagram, Google Photos backup, Play Store updates, and other background phone apps from stealing bandwidth while you share!
+   - Opens Android's system **Data Saver / Unrestricted Data** settings directly for FCarriers.
+   - Turning on Android's system Data Saver while leaving **FCarriers unrestricted** prevents Instagram, Google Photos backup, Play Store updates, and other background phone apps from stealing bandwidth while you share!
 
 ---
 

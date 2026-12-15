@@ -14,13 +14,13 @@
 
 ### Wi-Fi İpuçları
 - **Tek Tıkla Katılım:** Windows uygulamasındaki **Wi-Fi'a katıl…** düğmesi, parolanızı girmenizle birlikte Windows'u doğrudan telefonun Wi-Fi ağına bağlar.
-- **Otomatik Güvenli Kesme:** Bilgisayarınızda başka bir Wi-Fi ağına (ev Wi-Fi'ı, `eduroam` vb.) geçtiğinizde AkisLink yönlendirmeyi otomatik durdurur; internetiniz kilitlenmez.
+- **Otomatik Güvenli Kesme:** Bilgisayarınızda başka bir Wi-Fi ağına (ev Wi-Fi'ı, `eduroam` vb.) geçtiğinizde FCarriers yönlendirmeyi otomatik durdurur; internetiniz kilitlenmez.
 - **2,4 GHz / 5 GHz:** Varsayılan **Otomatik (5 GHz tercih edilir)** ayarıdır. Eski Wi-Fi kartlarında veya uzak mesafede Android Ayarlar'dan **2,4 GHz** seçebilirsiniz.
 
 ### USB Doğrudan (ADB'siz) Kurulumu
 1. USB kablosunu takın.
-2. Telefonda AkisLink'te **USB Kablo / USB Doğrudan**'ı seçin ve çıkan **Telefon USB İnternet Paylaşımı ayarlarını aç** düğmesinden Android USB paylaşımını açın.
-3. Telefonda **Başlat**'a dokunun; Windows'ta **USB Doğrudan** seçip **Bağlan**'a tıklayın. AkisLink, Windows Remote NDIS bağdaştırıcısını ve telefonun IP adresini otomatik algılar.
+2. Telefonda FCarriers'te **USB Kablo / USB Doğrudan**'ı seçin ve çıkan **Telefon USB İnternet Paylaşımı ayarlarını aç** düğmesinden Android USB paylaşımını açın.
+3. Telefonda **Başlat**'a dokunun; Windows'ta **USB Doğrudan** seçip **Bağlan**'a tıklayın. FCarriers, Windows Remote NDIS bağdaştırıcısını ve telefonun IP adresini otomatik algılar.
 
 ---
 
@@ -51,12 +51,12 @@ Telefonda **HTTP/HTTPS ve Otomatik Proxy (`:8080`)** açıkken *(varsayılan ola
 
 - **Kurulum Web Sayfası:** `http://192.168.49.1:8080/`
 - **Otomatik Proxy (PAC):** `http://192.168.49.1:8080/proxy.pac`
-- **Apple Profili (iPhone/iPad/Mac):** `http://192.168.49.1:8080/akislink.mobileconfig`
+- **Apple Profili (iPhone/iPad/Mac):** `http://192.168.49.1:8080/fcarriers.mobileconfig`
 - **Manuel HTTP/HTTPS Proxy:** Sunucu `192.168.49.1`, Port `8080`
 - **SOCKS5 Proxy:** Sunucu `192.168.49.1`, Port `1080`
 
 ### iPhone ve iPad
-1. Telefonunuzdaki QR kodu tarayarak (veya elle) `DIRECT-AL-AkisLink` Wi-Fi ağına katılın.
+1. Telefonunuzdaki QR kodu tarayarak (veya elle) `DIRECT-FC-FCarriers` Wi-Fi ağına katılın.
 2. **Safari**'de `http://192.168.49.1:8080/` adresini açıp **Apple Profilini (`.mobileconfig`)** indirin ve **Ayarlar → Genel → VPN ve Aygıt Yönetimi**'nden yükleyin.
    *(Veya profil kurmadan: Wi-Fi ağı yanındaki `(i)` → Proxy'yi Ayarla → **Otomatik** → `http://192.168.49.1:8080/proxy.pac`.)*
 
@@ -64,10 +64,10 @@ Telefonda **HTTP/HTTPS ve Otomatik Proxy (`:8080`)** açıkken *(varsayılan ola
 *Sistem Ayarları → Wi-Fi → Ayrıntılar → Proxy'ler → Otomatik Proxy Yapılandırması* → `http://192.168.49.1:8080/proxy.pac`.
 
 ### PlayStation 4 / PlayStation 5
-*Ayarlar → Ağ → İnternet Bağlantısı Kur* → `DIRECT-AL-AkisLink` → **Özel / Gelişmiş** → Proxy Sunucusu: **Kullan** → Adres `192.168.49.1`, Port `8080`.
+*Ayarlar → Ağ → İnternet Bağlantısı Kur* → `DIRECT-FC-FCarriers` → **Özel / Gelişmiş** → Proxy Sunucusu: **Kullan** → Adres `192.168.49.1`, Port `8080`.
 
 ### Nintendo Switch
-*Sistem Ayarları → İnternet → İnternet Ayarları* → `DIRECT-AL-AkisLink` → Ayarları Değiştir → **Proxy Ayarları: Açık** → Sunucu `192.168.49.1`, Port `8080`.
+*Sistem Ayarları → İnternet → İnternet Ayarları* → `DIRECT-FC-FCarriers` → Ayarları Değiştir → **Proxy Ayarları: Açık** → Sunucu `192.168.49.1`, Port `8080`.
 
 ### Android TV / Google TV / Akıllı TV
 Wi-Fi ağı gelişmiş ayarlarında **Proxy → Manuel** seçip Sunucu `192.168.49.1`, Port `8080` girin.

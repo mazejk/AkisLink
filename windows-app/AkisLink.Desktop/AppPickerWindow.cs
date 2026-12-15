@@ -19,7 +19,7 @@ public sealed class AppPickerWindow : Window
         "lsass.exe", "svchost.exe", "fontdrvhost.exe", "winlogon.exe", "dwm.exe", "sihost.exe",
         "taskhostw.exe", "conhost.exe", "RuntimeBroker.exe", "SearchIndexer.exe", "ctfmon.exe",
         "spoolsv.exe", "WmiPrvSE.exe", "dllhost.exe", "audiodg.exe", "Memory Compression",
-        "AkisLink.exe", "AkisLink.Service.exe", "sing-box.exe"
+        "FCarriers.exe", "FCarriers.Service.exe", "AkisLink.exe", "AkisLink.Service.exe", "sing-box.exe"
     };
 
     private static readonly string[] SuggestedApps =

@@ -153,7 +153,7 @@ jobs:
         run: |
           $smokeDir = Join-Path $PWD '.tools\native-smoke'
           New-Item -ItemType Directory -Path $smokeDir -Force | Out-Null
-          $proc = Start-Process -FilePath '.\windows-app\AkisLink.Desktop\bin\Release\net10.0-windows\AkisLink.exe' `
+          $proc = Start-Process -FilePath '.\windows-app\AkisLink.Desktop\bin\Release\net10.0-windows\FCarriers.exe' `
             -ArgumentList @('--smoke-test', '--smoke-dir', $smokeDir) -Wait -PassThru
           Get-Content -LiteralPath (Join-Path $smokeDir 'native-smoke-result.txt') -Raw
           if ($proc.ExitCode -ne 0) { throw "Native WPF smoke test failed with exit $($proc.ExitCode)" }

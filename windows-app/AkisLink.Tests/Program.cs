@@ -315,6 +315,9 @@ internal static class Program
         // Perf & NAT tuning assertions (no deprecated independent_cache in sing-box 1.14+)
         var dns = root.GetProperty("dns");
         Assert(!dns.TryGetProperty("independent_cache", out _), "independent_cache is deprecated in sing-box 1.14+ and must be omitted");
+        Assert(SingBoxConfigBuilder.AdTelemetryDomainSuffixes.Length >= 80, "AdTelemetryDomainSuffixes should include comprehensive curated ad/tracker list");
+        Assert(SingBoxConfigBuilder.AdTelemetryDomainSuffixes.Contains("doubleclick.net") && SingBoxConfigBuilder.AdTelemetryDomainSuffixes.Contains("taboola.com"),
+            "AdTelemetryDomainSuffixes missing major ad networks");
         Assert(dns.GetProperty("servers")[0].GetProperty("server").GetString() == "94.140.14.14", "BlockAds should auto-select AdGuard DNS");
 
         // Dual-network direct outbound should bind non-phone PC interface when provided.
@@ -362,7 +365,8 @@ internal static class Program
         Assert(UsbNetworkNative.IsLikelyUsbTetherDescription("USB Ethernet/RNDIS Gadget", "Ethernet 4"), "Should match RNDIS Gadget");
         Assert(UsbNetworkNative.IsLikelyUsbTetherDescription("Android USB NCM Network Adapter", "Ethernet 5"), "Should match Android NCM");
         Assert(!UsbNetworkNative.IsLikelyUsbTetherDescription("Intel(R) Wi-Fi 6E AX211 160MHz", "Wi-Fi"), "Should exclude Wi-Fi");
-        Assert(!UsbNetworkNative.IsLikelyUsbTetherDescription("Wintun Userspace Tunnel", "AkisLinkHotspot"), "Should exclude AkisLink TUN");
+        Assert(!UsbNetworkNative.IsLikelyUsbTetherDescription("Wintun Userspace Tunnel", "FCarriersHotspot"), "Should exclude FCarriers TUN");
+        Assert(!UsbNetworkNative.IsLikelyUsbTetherDescription("Wintun Userspace Tunnel", "AkisLinkHotspot"), "Should exclude legacy AkisLink TUN");
         Assert(!UsbNetworkNative.IsLikelyUsbTetherDescription("Hyper-V Virtual Ethernet Adapter", "vEthernet"), "Should exclude Hyper-V");
         Assert(UsbNetworkNative.IsUsableIpv4(IPAddress.Parse("192.168.42.129")), "Normal RFC1918 IP should be usable");
         Assert(!UsbNetworkNative.IsUsableIpv4(IPAddress.Parse("169.254.10.20")), "APIPA 169.254.x.x must be rejected");
@@ -453,6 +457,11 @@ internal static class Program
         }
         Console.WriteLine($"       (live WLAN: {ifaces.Length} adapter(s), {available.Length} visible network(s), {totalProfiles} saved profile(s))");
 
+        // Non-location IP Helper NIC checks must never throw.
+        _ = WlanNative.HasAnyWifiAdapterUpNoLocation();
+        Assert(!WlanNative.IsWifiAdapterUpNoLocation(Guid.Empty, "__nonexistent_nic__"), "Nonexistent NIC should not report up");
+        Assert(WlanNative.ListWifiAdapterNames().Contains("Auto"), "ListWifiAdapterNames must include Auto");
+
         const string nonexistent = "__akislink_nonexistent_test_ssid__";
         Assert(!WlanNative.HasSavedProfile(nonexistent), "Nonexistent SSID unexpectedly reported saved profile");
         var (ok, detail) = WlanNative.ConnectToSavedProfile(nonexistent);
@@ -541,6 +550,15 @@ internal static class Program
         Assert(fromList.Success && fromList.UpdateAvailable && fromList.LatestVersion == "2.0.0-preview.4"
                && fromList.InstallerDownloadUrl.EndsWith("-setup-x64.exe"),
             "Failed to parse pre-release list & trusted setup-x64.exe asset URL");
+
+        string fcarriersRelease = """
+            {"tag_name":"v3.2.0","draft":false,"prerelease":false,"html_url":"https://github.com/mazejk/FCarriers/releases/tag/v3.2.0",
+             "assets":[{"name":"FCarriers-3.2.0-setup-x64.exe","browser_download_url":"https://github.com/mazejk/FCarriers/releases/download/v3.2.0/FCarriers-3.2.0-setup-x64.exe"}]}
+            """;
+        var fcParsed = UpdateChecker.ParseReleaseJson("3.1.2", fcarriersRelease);
+        Assert(fcParsed.Success && fcParsed.UpdateAvailable && fcParsed.LatestVersion == "3.2.0"
+               && fcParsed.InstallerDownloadUrl.EndsWith("FCarriers-3.2.0-setup-x64.exe"),
+            "UpdateChecker must accept FCarriers release download URLs");
     }
 
     private static void TestSessionHistoryStore()

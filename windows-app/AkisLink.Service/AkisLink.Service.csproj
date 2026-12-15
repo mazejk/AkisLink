@@ -6,7 +6,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <RootNamespace>AkisLink.Service</RootNamespace>
-    <AssemblyName>AkisLink.Service</AssemblyName>
+    <AssemblyName>FCarriers.Service</AssemblyName>
+    <Product>FCarriers</Product>
+    <Authors>mazejk</Authors>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\AkisLink.Core\AkisLink.Core.csproj" />

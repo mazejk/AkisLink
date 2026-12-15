@@ -51,11 +51,11 @@ try {
         throw "Required sing-box binary not found at $singBoxExe."
     }
 
-    Copy-Item (Join-Path $taskWorkspace 'LICENSE') (Join-Path $stage 'licenses/AkisLink-GPL-3.0.txt') -Force
+    Copy-Item (Join-Path $taskWorkspace 'LICENSE') (Join-Path $stage 'licenses/FCarriers-GPL-3.0.txt') -Force
     Copy-Item (Join-Path $taskWorkspace 'THIRD-PARTY-NOTICES.md') $stage -Force
     Copy-Item (Join-Path $taskWorkspace 'README.md') $stage -Force
 
-    $zipName = if ($SelfContained) { "AkisLink-$Version-windows-portable-x64.zip" } else { "AkisLink-$Version-windows-native-x64.zip" }
+    $zipName = if ($SelfContained) { "FCarriers-$Version-windows-portable-x64.zip" } else { "FCarriers-$Version-windows-native-x64.zip" }
     $zipPath = Join-Path $OutputDirectory $zipName
     if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath, [IO.Compression.CompressionLevel]::Optimal, $false)

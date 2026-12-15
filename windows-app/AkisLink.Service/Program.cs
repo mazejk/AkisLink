@@ -12,7 +12,7 @@ internal static class Program
         string baseDir = AppContext.BaseDirectory;
         string runtimeDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "AkisLink", "Runtime");
+            "FCarriers", "Runtime");
 
         if (args.Length > 0 && args[0].Equals("--service", StringComparison.OrdinalIgnoreCase))
         {
@@ -36,7 +36,8 @@ internal static class Program
         {
             // Graceful stop helper for Inno Setup upgrade & uninstall (never touches unrelated 3rd-party sing-box.exe).
             ProcessNative.DetachOwnConsole();
-            await StopServiceAndWaitAsync(12000).ConfigureAwait(false);
+            await StopServiceAndWaitAsync(ScmHost.ServiceName, 12000).ConfigureAwait(false);
+            await StopServiceAndWaitAsync(ScmHost.LegacyServiceName, 8000).ConfigureAwait(false);
             using var controller = new RoutingController(baseDir, runtimeDir);
             await controller.CleanupAllOwnedEnginesAsync().ConfigureAwait(false);
             return 0;
@@ -46,24 +47,26 @@ internal static class Program
         {
             if (!ProcessNative.IsAdministrator())
             {
-                Console.Error.WriteLine("Administrator privileges required to install AkisLinkService.");
+                Console.Error.WriteLine($"Administrator privileges required to install {ScmHost.ServiceName}.");
                 return 5;
             }
-            string exePath = Environment.ProcessPath ?? Path.Combine(baseDir, "AkisLink.Service.exe");
-            await StopServiceAndWaitAsync(15000).ConfigureAwait(false);
+            string exePath = Environment.ProcessPath ?? Path.Combine(baseDir, "FCarriers.Service.exe");
+            await StopServiceAndWaitAsync(ScmHost.LegacyServiceName, 10000).ConfigureAwait(false);
+            await RunScAsync($"delete {ScmHost.LegacyServiceName}").ConfigureAwait(false);
+            await StopServiceAndWaitAsync(ScmHost.ServiceName, 15000).ConfigureAwait(false);
             await RunScAsync($"delete {ScmHost.ServiceName}").ConfigureAwait(false);
 
             // Retry sc create while SCM finishes removing a previously marked-for-delete service (exit code 1072).
             int createCode = 0;
             for (int attempt = 0; attempt < 15; attempt++)
             {
-                createCode = await RunScAsync($"create {ScmHost.ServiceName} binPath= \"\\\"{exePath}\\\" --service\" start= auto DisplayName= \"AkisLink Routing Service\"").ConfigureAwait(false);
+                createCode = await RunScAsync($"create {ScmHost.ServiceName} binPath= \"\\\"{exePath}\\\" --service\" start= auto DisplayName= \"FCarriers Routing Service\"").ConfigureAwait(false);
                 if (createCode == 0) break;
                 if (createCode != 1072) return createCode;
                 await Task.Delay(500).ConfigureAwait(false);
             }
             if (createCode != 0) return createCode;
-            await RunScAsync($"description {ScmHost.ServiceName} \"Manages temporary AkisLink sing-box routing without repeated UAC prompts.\"").ConfigureAwait(false);
+            await RunScAsync($"description {ScmHost.ServiceName} \"Manages temporary FCarriers sing-box routing without repeated UAC prompts.\"").ConfigureAwait(false);
             return await RunScAsync($"start {ScmHost.ServiceName}").ConfigureAwait(false);
         }
 
@@ -71,10 +74,12 @@ internal static class Program
         {
             if (!ProcessNative.IsAdministrator())
             {
-                Console.Error.WriteLine("Administrator privileges required to uninstall AkisLinkService.");
+                Console.Error.WriteLine($"Administrator privileges required to uninstall {ScmHost.ServiceName}.");
                 return 5;
             }
-            await StopServiceAndWaitAsync(15000).ConfigureAwait(false);
+            await StopServiceAndWaitAsync(ScmHost.LegacyServiceName, 8000).ConfigureAwait(false);
+            await RunScAsync($"delete {ScmHost.LegacyServiceName}").ConfigureAwait(false);
+            await StopServiceAndWaitAsync(ScmHost.ServiceName, 15000).ConfigureAwait(false);
             using var controller = new RoutingController(baseDir, runtimeDir);
             await controller.CleanupAllOwnedEnginesAsync().ConfigureAwait(false);
             return await RunScAsync($"delete {ScmHost.ServiceName}").ConfigureAwait(false);
@@ -115,17 +120,17 @@ internal static class Program
             return 0;
         }
 
-        Console.WriteLine("AkisLink.Service usage: --service | --stop-all | --install-service | --uninstall-service | --worker <settings.json>");
+        Console.WriteLine("FCarriers.Service usage: --service | --stop-all | --install-service | --uninstall-service | --worker <settings.json>");
         return 2;
     }
 
-    private static async Task StopServiceAndWaitAsync(int maxWaitMs)
+    private static async Task StopServiceAndWaitAsync(string serviceName, int maxWaitMs)
     {
-        await RunScAsync($"stop {ScmHost.ServiceName}").ConfigureAwait(false);
+        await RunScAsync($"stop {serviceName}").ConfigureAwait(false);
         var sw = Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < maxWaitMs)
         {
-            var (code, output) = await RunScCaptureAsync($"query {ScmHost.ServiceName}").ConfigureAwait(false);
+            var (code, output) = await RunScCaptureAsync($"query {serviceName}").ConfigureAwait(false);
             // 1060 = service does not exist; STOPPED = cleanly unloaded.
             if (code == 1060 || output.Contains("STOPPED", StringComparison.OrdinalIgnoreCase))
             {

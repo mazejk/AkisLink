@@ -569,19 +569,54 @@ public static class WlanNative
         return results.ToArray();
     }
 
+    /// <summary>
+    /// Checks whether a specific Wi-Fi NIC is operationally up using IP Helper APIs only
+    /// (does NOT invoke wlanapi.dll, so Windows 11 24H2 does NOT show the Location icon).
+    /// </summary>
+    public static bool IsWifiAdapterUpNoLocation(Guid interfaceGuid, string? adapterName = null)
+    {
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                bool match = (interfaceGuid != Guid.Empty && Guid.TryParse(nic.Id, out var g) && g == interfaceGuid)
+                             || (!string.IsNullOrWhiteSpace(adapterName) && nic.Name.Equals(adapterName, StringComparison.OrdinalIgnoreCase));
+                if (!match) continue;
+                return nic.OperationalStatus == OperationalStatus.Up;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    /// <summary>
+    /// Returns true if any Wireless80211 adapter is currently operationally up,
+    /// without invoking wlanapi.dll (avoids triggering Windows 11 24H2 Location indicator).
+    /// </summary>
+    public static bool HasAnyWifiAdapterUpNoLocation()
+    {
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211
+                    && nic.OperationalStatus == OperationalStatus.Up)
+                {
+                    return true;
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
     public static string[] ListWifiAdapterNames()
     {
         var names = new List<string> { "Auto" };
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Auto" };
-        foreach (var w in GetWifiInterfaces())
-        {
-            if (!string.IsNullOrWhiteSpace(w.AdapterName) && seen.Add(w.AdapterName))
-            {
-                names.Add(w.AdapterName);
-            }
-        }
         try
         {
+            // Pure NetworkInterface enumeration avoids triggering Windows 11 24H2 Location indicator on startup.
             foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 && seen.Add(nic.Name))

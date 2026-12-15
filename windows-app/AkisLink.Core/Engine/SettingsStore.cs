@@ -25,11 +25,27 @@ public static class SettingsStore
 
     public static string GetRuntimeDirectory(bool smokeTest = false)
     {
-        string baseDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AkisLink",
-            smokeTest ? "SmokeRuntime" : "Runtime");
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string baseDir = Path.Combine(localAppData, "FCarriers", smokeTest ? "SmokeRuntime" : "Runtime");
         Directory.CreateDirectory(baseDir);
+        if (!smokeTest)
+        {
+            // One-time seamless migration from AkisLink -> FCarriers so existing settings/profiles/history carry over.
+            string legacyDir = Path.Combine(localAppData, "AkisLink", "Runtime");
+            if (Directory.Exists(legacyDir))
+            {
+                foreach (string file in new[] { "user-settings.json", "profiles.json", "session-history.json" })
+                {
+                    try
+                    {
+                        string src = Path.Combine(legacyDir, file);
+                        string dst = Path.Combine(baseDir, file);
+                        if (File.Exists(src) && !File.Exists(dst)) File.Copy(src, dst);
+                    }
+                    catch { }
+                }
+            }
+        }
         return baseDir;
     }
 
@@ -78,7 +94,7 @@ public static class SettingsStore
         if (s.Port < 1 || s.Port > 65535) s.Port = 1080;
         if (s.SessionDataLimitGb < 0 || s.SessionDataLimitGb > 1000) s.SessionDataLimitGb = 0;
         if (string.IsNullOrWhiteSpace(s.InterfaceAlias)) s.InterfaceAlias = "Auto";
-        s.Ssid ??= "DIRECT-AL-AkisLink";
+        s.Ssid ??= "DIRECT-FC-FCarriers";
         s.PhoneAddress ??= "192.168.49.1";
         s.CustomDohUrl ??= "";
         s.BypassApps ??= "";

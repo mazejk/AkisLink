@@ -2,7 +2,7 @@
 
 > **[← Home](Home.md)** • **[🇹🇷 Türkçe Bağlantı Modları](Baglanti-Modlari-ve-Cihazlar-TR.md)**
 
-AkisLink gives you full flexibility over **how your PC talks to your phone** (Transport), **how Windows routes traffic** (Routing Mode), and **where your phone gets its internet** (Upstream Source).
+FCarriers gives you full flexibility over **how your PC talks to your phone** (Transport), **how Windows routes traffic** (Routing Mode), and **where your phone gets its internet** (Upstream Source).
 
 ---
 
@@ -16,20 +16,20 @@ AkisLink gives you full flexibility over **how your PC talks to your phone** (Tr
 
 ### Wi-Fi Hotspot Tips
 - **Wi-Fi Band:** Default is **Auto (prefer 5 GHz)**. If your PC has an older Wi-Fi card or sits further away, switch to **2.4 GHz** in Android Settings.
-- **1-Click Join Wi-Fi:** On Windows, click **Join Wi-Fi…** and enter your phone's 8-character password. AkisLink configures and connects Windows WLAN automatically via native Win32 APIs.
-- **Auto-Disconnect on Network Change:** If you switch your PC from `DIRECT-AL-AkisLink` to another Wi-Fi network (such as home Wi-Fi or campus `eduroam`), AkisLink automatically stops routing cleanly so your internet never gets stuck.
+- **1-Click Join Wi-Fi:** On Windows, click **Join Wi-Fi…** and enter your phone's 8-character password. FCarriers configures and connects Windows WLAN automatically via native Win32 APIs.
+- **Auto-Disconnect on Network Change:** If you switch your PC from `DIRECT-FC-FCarriers` to another Wi-Fi network (such as home Wi-Fi or campus `eduroam`), FCarriers automatically stops routing cleanly so your internet never gets stuck.
 
 ### USB Direct (No ADB) Setup
 1. Connect phone to PC via USB cable.
-2. Enable **USB Tethering** in Android Settings (in AkisLink Android, selecting **USB Direct / USB Cable** shows a direct **"Open phone USB Tethering settings"** shortcut button).
-3. Tap **Start USB Direct sharing** on the phone. AkisLink detects the active `rndis0` / `ncm0` / `usb0` interface and binds directly to its private IPv4 address.
-4. Select **USB Direct (No ADB)** on Windows and click **Connect**. AkisLink automatically detects the Windows Remote NDIS / Android USB Ethernet adapter and gateway IP — no manual IP entry required!
+2. Enable **USB Tethering** in Android Settings (in FCarriers Android, selecting **USB Direct / USB Cable** shows a direct **"Open phone USB Tethering settings"** shortcut button).
+3. Tap **Start USB Direct sharing** on the phone. FCarriers detects the active `rndis0` / `ncm0` / `usb0` interface and binds directly to its private IPv4 address.
+4. Select **USB Direct (No ADB)** on Windows and click **Connect**. FCarriers automatically detects the Windows Remote NDIS / Android USB Ethernet adapter and gateway IP — no manual IP entry required!
 
 ### USB Cable (ADB) Setup
 1. Enable **Developer Options** and **USB Debugging** on your phone.
 2. Connect via USB and accept the **"Allow USB debugging"** fingerprint prompt on your phone.
 3. Install Android `platform-tools` (or set a custom `adb.exe` path under **Settings → Advanced**).
-4. Select **USB ADB** on both devices and start sharing. AkisLink runs `adb forward tcp:1080 tcp:1080` and uses a zero-allocation **UDP-over-TCP v2** relay so both TCP and UDP (DNS, Discord voice, gaming) work cleanly over a single USB cable.
+4. Select **USB ADB** on both devices and start sharing. FCarriers runs `adb forward tcp:1080 tcp:1080` and uses a zero-allocation **UDP-over-TCP v2** relay so both TCP and UDP (DNS, Discord voice, gaming) work cleanly over a single USB cable.
 
 ---
 

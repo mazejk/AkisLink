@@ -1,7 +1,7 @@
 <Window x:Class="AkisLink.Desktop.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="AkisLink"
+        Title="FCarriers"
         Width="1060" Height="800"
         MinWidth="820" MinHeight="580"
         WindowStartupLocation="CenterScreen"
@@ -188,7 +188,7 @@
                     <StackPanel Orientation="Horizontal">
                         <Image x:Name="BrandImage" Width="44" Height="44" Margin="0,0,14,0"/>
                         <StackPanel>
-                            <TextBlock Text="AkisLink" FontSize="25" FontWeight="SemiBold" Margin="0"/>
+                            <TextBlock Text="FCarriers" FontSize="25" FontWeight="SemiBold" Margin="0"/>
                             <TextBlock x:Name="TaglineText" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,2,0,0"/>
                         </StackPanel>
                     </StackPanel>
@@ -318,6 +318,7 @@
                                         <CheckBox x:Name="MinimizeToTrayCheck" Checked="MinimizeToTrayCheck_Changed" Unchecked="MinimizeToTrayCheck_Changed"/>
                                         <CheckBox x:Name="StartWithWindowsCheck" Checked="StartWithWindowsCheck_Changed" Unchecked="StartWithWindowsCheck_Changed"/>
                                         <CheckBox x:Name="AutoConnectCheck" Checked="AutoConnectCheck_Changed" Unchecked="AutoConnectCheck_Changed"/>
+                                        <CheckBox x:Name="QuickBlockAdsCheck" Checked="QuickBlockAdsCheck_Changed" Unchecked="QuickBlockAdsCheck_Changed"/>
                                     </StackPanel>
                                 </Border>
 

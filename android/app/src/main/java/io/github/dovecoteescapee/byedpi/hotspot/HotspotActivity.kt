@@ -69,12 +69,14 @@ class HotspotActivity : Activity() {
     private lateinit var dataLimitSpinner: Spinner
     private lateinit var idleTimeoutSpinner: Spinner
     private lateinit var stabilityBoostSwitch: Switch
+    private lateinit var blockAdsSwitch: Switch
     private lateinit var scroll: ScrollView
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var page = 0
     private var advancedVisible = false
     private var testingStrategies = false
     private var strategyProgressDialog: AlertDialog? = null
+    private var draftPrefix = "DIRECT-FC-"
     private var draftName = ""
     private var draftPassword = ""
     private var draftBand = 0
@@ -88,6 +90,7 @@ class HotspotActivity : Activity() {
     private var draftDataLimitMb = 0
     private var draftIdleMinutes = 0
     private var draftStabilityBoost = true
+    private var draftBlockAds = false
     private var isDarkTheme = false
     private var foregroundColor = Color.BLACK
     private var mutedColor = Color.GRAY
@@ -122,6 +125,7 @@ class HotspotActivity : Activity() {
             draftDataLimitMb = state.getInt("draftDataLimitMb", draftDataLimitMb)
             draftIdleMinutes = state.getInt("draftIdleMinutes", draftIdleMinutes)
             draftStabilityBoost = state.getBoolean("draftStabilityBoost", draftStabilityBoost)
+            draftBlockAds = state.getBoolean("draftBlockAds", draftBlockAds)
         }
         publishDynamicShortcuts()
         buildScreen()
@@ -149,12 +153,18 @@ class HotspotActivity : Activity() {
     }
     private fun loadSaved() {
         val saved = settings.config
-        draftName = saved.name.removePrefix("DIRECT-AL-").removePrefix("DIRECT-SW-"); draftPassword = saved.password
+        draftPrefix = when {
+            saved.name.startsWith("DIRECT-AL-") -> "DIRECT-AL-"
+            saved.name.startsWith("DIRECT-SW-") -> "DIRECT-SW-"
+            else -> "DIRECT-FC-"
+        }
+        draftName = saved.name.removePrefix("DIRECT-FC-").removePrefix("DIRECT-AL-").removePrefix("DIRECT-SW-"); draftPassword = saved.password
         draftBand = saved.band; draftStrategy = saved.strategy; draftBypass = saved.bypass; draftCustomArgs = saved.customArgs
         draftMode = settings.transportMode
         draftUpstream = saved.upstream; draftHttpProxy = saved.httpProxy
         draftMinBattery = saved.minBatteryPercent; draftDataLimitMb = saved.dataLimitMb
         draftIdleMinutes = saved.idleTimeoutMinutes; draftStabilityBoost = saved.stabilityBoost
+        draftBlockAds = saved.blockAds
     }
     private fun captureDraft() {
         if (!::name.isInitialized) return
@@ -168,9 +178,10 @@ class HotspotActivity : Activity() {
         draftDataLimitMb = dataLimitValues.getOrElse(dataLimitSpinner.selectedItemPosition) { 0 }
         draftIdleMinutes = idleTimeoutValues.getOrElse(idleTimeoutSpinner.selectedItemPosition) { 0 }
         draftStabilityBoost = stabilityBoostSwitch.isChecked
+        if (::blockAdsSwitch.isInitialized) draftBlockAds = blockAdsSwitch.isChecked
     }
     private fun draft() = HotspotConfig(
-        "DIRECT-AL-${name.text.toString().trim()}",
+        "$draftPrefix${name.text.toString().trim()}",
         password.text.toString(),
         band.selectedItemPosition,
         strategy.selectedItemPosition,
@@ -181,20 +192,21 @@ class HotspotActivity : Activity() {
         batteryGuardValues.getOrElse(batteryGuardSpinner.selectedItemPosition) { 0 },
         dataLimitValues.getOrElse(dataLimitSpinner.selectedItemPosition) { 0 },
         idleTimeoutValues.getOrElse(idleTimeoutSpinner.selectedItemPosition) { 0 },
-        stabilityBoostSwitch.isChecked
+        stabilityBoostSwitch.isChecked,
+        if (::blockAdsSwitch.isInitialized) blockAdsSwitch.isChecked else draftBlockAds
     )
     private fun publishDynamicShortcuts() {
         runCatching {
             val sm = getSystemService(ShortcutManager::class.java) ?: return
             val toggleShortcut = ShortcutInfo.Builder(this, "toggle_sharing")
                 .setShortLabel(t("Toggle sharing", "Paylaşımı değiştir"))
-                .setLongLabel(t("Start or stop AkisLink sharing", "AkisLink paylaşımını başlat/durdur"))
+                .setLongLabel(t("Start or stop FCarriers sharing", "FCarriers paylaşımını başlat/durdur"))
                 .setIcon(Icon.createWithResource(this, R.drawable.ic_notification))
                 .setIntent(Intent(this, HotspotActivity::class.java).setAction(ACTION_SHORTCUT_TOGGLE))
                 .build()
             val qrShortcut = ShortcutInfo.Builder(this, "show_qr")
                 .setShortLabel(t("Wi-Fi QR code", "Wi-Fi QR kodu"))
-                .setLongLabel(t("Show AkisLink Wi-Fi QR code", "AkisLink Wi-Fi QR kodunu göster"))
+                .setLongLabel(t("Show FCarriers Wi-Fi QR code", "FCarriers Wi-Fi QR kodunu göster"))
                 .setIcon(Icon.createWithResource(this, R.drawable.ic_notification))
                 .setIntent(Intent(this, HotspotActivity::class.java).setAction(ACTION_SHORTCUT_QR))
                 .build()
@@ -349,9 +361,9 @@ class HotspotActivity : Activity() {
             textSize = 13f
             setPadding(0, dp(6), 0, dp(10))
         })
-        button(box, t("Copy Auto-Proxy (PAC) URL", "Otomatik Proxy (PAC) adresini kopyala")) { copy("AkisLink PAC", pacUrl) }
-        button(box, t("Copy HTTP Proxy ($httpAddr)", "HTTP Proxy kopyala ($httpAddr)")) { copy("AkisLink HTTP Proxy", httpAddr) }
-        button(box, t("Copy SOCKS5 ($socksAddr)", "SOCKS5 kopyala ($socksAddr)")) { copy("AkisLink SOCKS5", "socks5://$socksAddr") }
+        button(box, t("Copy Auto-Proxy (PAC) URL", "Otomatik Proxy (PAC) adresini kopyala")) { copy("FCarriers PAC", pacUrl) }
+        button(box, t("Copy HTTP Proxy ($httpAddr)", "HTTP Proxy kopyala ($httpAddr)")) { copy("FCarriers HTTP Proxy", httpAddr) }
+        button(box, t("Copy SOCKS5 ($socksAddr)", "SOCKS5 kopyala ($socksAddr)")) { copy("FCarriers SOCKS5", "socks5://$socksAddr") }
         AlertDialog.Builder(this)
             .setTitle(t("Other devices (No app needed)", "Diğer cihazlar (Uygulama gerekmez)"))
             .setView(box)
@@ -368,7 +380,7 @@ class HotspotActivity : Activity() {
                     "Türkçe • Koyu tema"
                 )
                 AlertDialog.Builder(this)
-                    .setTitle(t("Welcome to AkisLink (1/3)", "AkisLink'e Hoş Geldiniz (1/3)"))
+                    .setTitle(t("Welcome to FCarriers (1/3)", "FCarriers'e Hoş Geldiniz (1/3)"))
                     .setItems(options) { _, which ->
                         settings.language = if (which >= 2) "tr" else "en"
                         settings.theme = if (which == 1 || which == 3) 2 else 0
@@ -462,7 +474,7 @@ class HotspotActivity : Activity() {
     }
     private fun showImportJsonDialog() {
         val input = EditText(this).apply {
-            hint = t("Paste exported AkisLink JSON here", "Dışa aktarılan AkisLink JSON metnini buraya yapıştırın")
+            hint = t("Paste exported FCarriers JSON here", "Dışa aktarılan FCarriers JSON metnini buraya yapıştırın")
             minLines = 4
         }
         AlertDialog.Builder(this)
@@ -471,7 +483,7 @@ class HotspotActivity : Activity() {
             .setPositiveButton(t("Import", "İçe aktar")) { _, _ ->
                 runCatching { settings.importJson(input.text.toString()) }
                     .onSuccess { loadSaved(); buildScreen(); toast(t("Settings imported.", "Ayarlar içe aktarıldı.")) }
-                    .onFailure { toast(t("Invalid AkisLink JSON.", "Geçersiz AkisLink JSON.")) }
+                    .onFailure { toast(t("Invalid FCarriers JSON.", "Geçersiz FCarriers JSON.")) }
             }
             .setNegativeButton(t("Cancel", "İptal"), null)
             .show()
@@ -641,8 +653,8 @@ class HotspotActivity : Activity() {
         borderColor = if (dark) Color.rgb(42, 59, 80) else Color.rgb(215, 226, 238)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(24)); setBackgroundColor(if (dark) Color.rgb(16, 23, 34) else Color.rgb(244, 247, 251)) }
         val brand = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }; root.addView(brand)
-        brand.addView(ImageView(this).apply { setImageResource(R.drawable.splitwire_logo); contentDescription = "AkisLink" }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(10) })
-        label(brand, "AkisLink", 26f).apply { setTypeface(null, Typeface.BOLD); layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+        brand.addView(ImageView(this).apply { setImageResource(R.drawable.splitwire_logo); contentDescription = "FCarriers" }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(10) })
+        label(brand, "FCarriers", 26f).apply { setTypeface(null, Typeface.BOLD); layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
         button(brand, if (settings.simpleMode) t("Simple", "Basit") else t("Advanced", "Gelişmiş"), selected = !settings.simpleMode) {
             captureDraft(); settings.simpleMode = !settings.simpleMode; buildScreen()
         }.layoutParams = LinearLayout.LayoutParams(-2, -2)
@@ -699,9 +711,31 @@ class HotspotActivity : Activity() {
         if (!simple) {
             label(connection, t("Wi-Fi works wirelessly. USB Direct uses native USB Tethering (max speed, zero ADB/debugging). USB ADB works even if your carrier hides USB Tethering.", "Wi-Fi kablosuz çalışır. USB Doğrudan yerel USB paylaşımını kullanır (en yüksek hız, ADB gerekmez). USB ADB, operatör USB paylaşımını gizlese bile çalışır."), 13f, muted = true)
         }
+        val adBlockCard = card(home)
+        label(adBlockCard, t("Ad & Tracker Blocker (live)", "Reklam ve İzleyici Engelleyici (canlı)"), 18f)
+        blockAdsSwitch = Switch(this).apply {
+            text = t(
+                "Block ads, popups & trackers for all shared devices (${AdBlockFilter.ruleCount}+ ad networks)",
+                "Paylaşılan tüm cihazlarda reklam, açılır pencere ve izleyicileri engelle (${AdBlockFilter.ruleCount}+ reklam ağı)"
+            )
+            setTextColor(foregroundColor)
+            isChecked = draftBlockAds
+            setOnCheckedChangeListener { _, enabled ->
+                draftBlockAds = enabled
+                settings.saveBlockAdsOnly(enabled)
+                if (HotspotService.isActive) {
+                    startService(Intent(this@HotspotActivity, HotspotService::class.java)
+                        .setAction("SET_ADBLOCK")
+                        .putExtra("block_ads", enabled))
+                    toast(if (enabled) t("Ad Blocker enabled live!", "Reklam Engelleyici canlı açıldı!") else t("Ad Blocker disabled live.", "Reklam Engelleyici canlı kapatıldı."))
+                }
+                updateStatus()
+            }
+            adBlockCard.addView(this)
+        }
         val presetCard = card(home)
         label(presetCard, if (simple) t("Access mode (changes live)", "Erişim modu (anında değişir)") else t("Preset • live hot-swap supported", "Ön ayar • kesintisiz canlı değişim"), 18f)
-        val initialPreset = HotspotConfig("DIRECT-AL-$draftName", draftPassword, draftBand, draftStrategy, draftBypass, draftCustomArgs).preset
+        val initialPreset = HotspotConfig("DIRECT-FC-$draftName", draftPassword, draftBand, draftStrategy, draftBypass, draftCustomArgs).preset
         preset = spinner(presetCard, arrayOf(
             if (simple) t("Normal (Bypass off)", "Normal (Engel aşma kapalı)") else t("Default", "Varsayılan"),
             if (simple) t("Strong Bypass (OOB)", "Güçlü Engel Aşma (OOB)") else t("Default + DPI Bypass", "Varsayılan + DPI engel aşma"),
@@ -745,11 +779,11 @@ class HotspotActivity : Activity() {
                         .onFailure { toast(t("Open phone Settings → Network & internet → Data Saver.", "Telefon Ayarları → Ağ ve internet → Veri Tasarrufu bölümünü açın.")) }
                 }
         }
-        label(stabilityCard, t("Turning on Android's system Data Saver while whitelisting AkisLink stops other apps on your phone from stealing bandwidth while sharing.", "Telefonun Android Veri Tasarrufu ayarını açıp AkisLink'e izin vermek, paylaşım sırasında diğer uygulamaların interneti tüketmesini engeller."), 12f, muted = true)
+        label(stabilityCard, t("Turning on Android's system Data Saver while whitelisting FCarriers stops other apps on your phone from stealing bandwidth while sharing.", "Telefonun Android Veri Tasarrufu ayarını açıp FCarriers'e izin vermek, paylaşım sırasında diğer uygulamaların interneti tüketmesini engeller."), 12f, muted = true)
 
         val hotspot = card(settingsPage)
         label(hotspot, t("Hotspot settings", "Erişim noktası ayarları"), 21f)
-        label(hotspot, t("Wi-Fi name • DIRECT-AL- prefix is required", "Wi-Fi adı • DIRECT-AL- öneki zorunludur"))
+        label(hotspot, t("Wi-Fi name • DIRECT-FC- prefix is required", "Wi-Fi adı • DIRECT-FC- öneki zorunludur"))
         name = edit(hotspot, draftName)
         label(hotspot, t("Use 1–22 English letters, numbers, spaces, - or _.", "1–22 İngilizce harf, rakam, boşluk, - veya _ kullanın."), 13f, muted = true)
         label(hotspot, t("Wi-Fi password", "Wi-Fi parolası")); password = edit(hotspot, draftPassword, true)
@@ -852,7 +886,7 @@ class HotspotActivity : Activity() {
         button(settingsPage, t("Discard unsaved edits", "Kaydedilmemiş değişiklikleri iptal et")) { loadSaved(); buildScreen() }
         button(settingsPage, t("Reset section to defaults", "Bu bölümü varsayılana dön")) {
             captureDraft(); draftBand = 0; draftStrategy = HotspotConfig.STRATEGY_DIRECT; draftBypass = false; draftCustomArgs = ""; draftMode = 0
-            draftUpstream = HotspotConfig.UPSTREAM_CELLULAR; draftHttpProxy = true; draftMinBattery = 0; draftDataLimitMb = 0; draftIdleMinutes = 0; draftStabilityBoost = true
+            draftUpstream = HotspotConfig.UPSTREAM_CELLULAR; draftHttpProxy = true; draftMinBattery = 0; draftDataLimitMb = 0; draftIdleMinutes = 0; draftStabilityBoost = true; draftBlockAds = false
             buildScreen()
         }
         val profilesCard = card(settingsPage)
@@ -862,7 +896,7 @@ class HotspotActivity : Activity() {
         button(profRow1, t("Load profile", "Profil yükle")) { showLoadOrDeleteProfileDialog(delete = false) }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(3) }
         val profRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; profilesCard.addView(profRow2)
         button(profRow2, t("Delete profile", "Profil sil")) { showLoadOrDeleteProfileDialog(delete = true) }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(3) }
-        button(profRow2, t("Export JSON", "JSON dışa aktar")) { copy("AkisLink Settings", settings.exportJson(includePassword = false)) }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(3) }
+        button(profRow2, t("Export JSON", "JSON dışa aktar")) { copy("FCarriers Settings", settings.exportJson(includePassword = false)) }.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(3) }
         button(profilesCard, t("Import JSON…", "JSON içe aktar…")) { showImportJsonDialog() }
 
         val appearance = card(settingsPage)
@@ -879,9 +913,9 @@ class HotspotActivity : Activity() {
         button(resetCard, t("Reset all settings to defaults…", "Tüm ayarları sıfırla…")) { confirmFactoryReset() }
         val helpPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (page == 2) View.VISIBLE else View.GONE }; root.addView(helpPage)
         val help = card(helpPage)
-        label(help, t("How AkisLink works", "AkisLink nasıl çalışır"), 21f)
+        label(help, t("How FCarriers works", "FCarriers nasıl çalışır"), 21f)
         label(help, t("The phone opens cellular TCP/UDP connections for PC traffic. The Windows app creates a temporary network adapter and sends supported app traffic to this phone. No remote VPN server is used. Stop the PC client before joining GSBWIFI or eduroam.", "Telefon, PC trafiği için mobil ağda TCP/UDP bağlantıları açar. Windows uygulaması geçici bir ağ bağdaştırıcısı oluşturur ve desteklenen uygulama trafiğini bu telefona gönderir. Uzak VPN sunucusu kullanılmaz. GSBWIFI veya eduroam'a bağlanmadan önce PC istemcisini durdurun."))
-        label(help, t("1. Enable mobile data and Wi-Fi.\n2. Start this hotspot.\n3. Join the displayed Wi-Fi on the PC (or scan the QR code on another device).\n4. Open AkisLink on the PC and click Connect.\n5. Use Check internet on the PC to verify.", "1. Mobil veriyi ve Wi-Fi'ı açın.\n2. Bu erişim noktasını başlatın.\n3. PC'den gösterilen Wi-Fi'a bağlanın (veya diğer cihazda QR kodunu tarayın).\n4. PC'de AkisLink'ı açıp Bağlan'a tıklayın.\n5. Doğrulamak için PC'de İnterneti kontrol et'i kullanın."))
+        label(help, t("1. Enable mobile data and Wi-Fi.\n2. Start this hotspot.\n3. Join the displayed Wi-Fi on the PC (or click Join Wi-Fi… once to save it for automatic connection).\n4. Open FCarriers on the PC and click Connect.\n5. Use Check internet on the PC to verify.", "1. Mobil veriyi ve Wi-Fi'ı açın.\n2. Bu erişim noktasını başlatın.\n3. PC'den gösterilen Wi-Fi'a bağlanın (veya otomatik bağlantı için bir kez Wi-Fi'a katıl…'a tıklayın).\n4. PC'de FCarriers'i açıp Bağlan'a tıklayın.\n5. Doğrulamak için PC'de İnterneti kontrol et'i kullanın."))
         label(help, t("Other devices (iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, Smart TVs) can join this Wi-Fi network without installing any app by using HTTP Proxy 192.168.49.1:8080, Auto-Proxy URL http://192.168.49.1:8080/proxy.pac, or SOCKS5 192.168.49.1:1080.", "Diğer cihazlar (iPhone, iPad, Mac, Linux, PlayStation, Xbox, Nintendo Switch, Akıllı TV'ler) hiçbir uygulama kurmadan bu Wi-Fi ağına katılıp HTTP Proxy 192.168.49.1:8080, Otomatik Proxy adresi http://192.168.49.1:8080/proxy.pac veya SOCKS5 192.168.49.1:1080 kullanabilir."))
         val diagnosticCard = card(helpPage)
         label(diagnosticCard, t("Diagnostics", "Tanılama"), 19f); diagnostics = label(diagnosticCard, "", 13f)
@@ -898,7 +932,7 @@ class HotspotActivity : Activity() {
                 toast(t("Open https://github.com/mazejk/AkisLink/releases in your browser.", "Tarayıcınızda https://github.com/mazejk/AkisLink/releases adresini açın."))
             }
         }
-        label(diagnosticCard, "AkisLink v${BuildConfig.VERSION_NAME} • Author: mazejk", 13f)
+        label(diagnosticCard, "FCarriers v${BuildConfig.VERSION_NAME} • Author: mazejk", 13f)
         button(home, t("Show Wi-Fi QR code", "Wi-Fi QR kodunu göster")) { showWifiQrDialog() }
         button(home, t("Other devices (iPhone / Mac / Console)", "Diğer cihazlar (iPhone / Mac / Konsol)")) { showOtherDevicesDialog() }
         button(home, t("Copy current Wi-Fi password", "Mevcut Wi-Fi parolasını kopyala")) {
@@ -906,7 +940,7 @@ class HotspotActivity : Activity() {
         }
         if (!simple) {
             button(home, t("Copy PC setup • no password", "PC kurulumunu kopyala • parola içermez")) {
-                copy("AkisLink", JSONObject().put("ssid", if (HotspotService.isActive) HotspotService.hotspotName else settings.name)
+                copy("FCarriers", JSONObject().put("ssid", if (HotspotService.isActive) HotspotService.hotspotName else settings.name)
                     .put("phoneAddress", HotspotService.proxyAddress.ifEmpty { "192.168.49.1" }).put("port", 1080).toString())
             }
         }
@@ -943,8 +977,8 @@ class HotspotActivity : Activity() {
         }
         details.text = if (HotspotService.isActive) {
             when {
-                HotspotService.isUsbMode -> t("USB ADB ready (TCP + UDP on localhost:1080)\nConnect your USB cable to the PC and choose USB Cable (ADB) in AkisLink.", "USB ADB hazır (localhost:1080 üzerinde TCP + UDP)\nUSB kablosunu PC'ye takın ve AkisLink'te USB Kablo (ADB) seçip Bağlan'a tıklayın.")
-                HotspotService.isUsbRndisMode -> t("USB Direct ready on ${HotspotService.proxyAddress}:1080\nSelect USB Direct (No ADB) in AkisLink on Windows and click Connect.", "USB Doğrudan ${HotspotService.proxyAddress}:1080 üzerinde hazır\nWindows'ta AkisLink içinde USB Doğrudan (ADB'siz) seçip Bağlan'a tıklayın.")
+                HotspotService.isUsbMode -> t("USB ADB ready (TCP + UDP on localhost:1080)\nConnect your USB cable to the PC and choose USB Cable (ADB) in FCarriers.", "USB ADB hazır (localhost:1080 üzerinde TCP + UDP)\nUSB kablosunu PC'ye takın ve FCarriers'te USB Kablo (ADB) seçip Bağlan'a tıklayın.")
+                HotspotService.isUsbRndisMode -> t("USB Direct ready on ${HotspotService.proxyAddress}:1080\nSelect USB Direct (No ADB) in FCarriers on Windows and click Connect.", "USB Doğrudan ${HotspotService.proxyAddress}:1080 üzerinde hazır\nWindows'ta FCarriers içinde USB Doğrudan (ADB'siz) seçip Bağlan'a tıklayın.")
                 else -> "${HotspotService.hotspotName}\n" + t("Join this network on the PC, then click Connect there.", "PC'den bu ağa bağlanın, ardından orada Bağlan'a tıklayın.")
             }
         } else if (draftMode == 2) {
@@ -978,8 +1012,11 @@ class HotspotActivity : Activity() {
                 val sec = ((SystemClock.elapsedRealtime() - HotspotService.sessionStartMs) / 1000L).coerceAtLeast(0L)
                 String.format(java.util.Locale.US, " • %02d:%02d:%02d", sec / 3600L, (sec % 3600L) / 60L, sec % 60L)
             } else ""
+            val adBlockPart = if (HotspotService.liveBlockAds) {
+                t(" • Ads blocked: ${HotspotService.blockedAdsCount}", " • Engellenen reklam: ${HotspotService.blockedAdsCount}")
+            } else ""
             stats.visibility = View.VISIBLE
-            stats.text = "$linkText • $bypassLabel\n$speedText • " + t(
+            stats.text = "$linkText • $bypassLabel$adBlockPart\n$speedText • " + t(
                 "Total: ${HotspotConfig.formatBytes(HotspotService.effectiveSessionBytes)}$uptimePart",
                 "Toplam: ${HotspotConfig.formatBytes(HotspotService.effectiveSessionBytes)}$uptimePart"
             )
@@ -990,8 +1027,8 @@ class HotspotActivity : Activity() {
             batteryWarning.visibility = View.VISIBLE
             batteryFixBtn.visibility = View.VISIBLE
             batteryWarning.text = t(
-                "Battery optimization is enabled for AkisLink. Set Battery to Unrestricted to prevent screen-off drops.",
-                "AkisLink için pil optimizasyonu açık. Ekran kapalıyken kopmaları önlemek için Pil'i Kısıtlanmamış yapın."
+                "Battery optimization is enabled for FCarriers. Set Battery to Unrestricted to prevent screen-off drops.",
+                "FCarriers için pil optimizasyonu açık. Ekran kapalıyken kopmaları önlemek için Pil'i Kısıtlanmamış yapın."
             )
         } else {
             batteryWarning.visibility = View.GONE
@@ -1014,7 +1051,7 @@ class HotspotActivity : Activity() {
     private fun diagnosticReport(): String {
         val session = HotspotService.sessionState
         val frequency = HotspotService.actualFrequency
-        return "AkisLink v${BuildConfig.VERSION_NAME} (Author: mazejk)\n${HotspotText.phase(settings.language, session.phase)}\n" +
+        return "FCarriers v${BuildConfig.VERSION_NAME} (Author: mazejk)\n${HotspotText.phase(settings.language, session.phase)}\n" +
             t("Actual Wi-Fi frequency: ", "Gerçek Wi-Fi frekansı: ") + (if (frequency > 0) "$frequency MHz" else t("unknown", "bilinmiyor")) + "\n" +
             t("Upstream source: ", "İnternet kaynağı: ") + when (HotspotService.activeUpstream) {
                 HotspotConfig.UPSTREAM_WIFI -> t("Wi-Fi Repeater", "Wi-Fi Tekrarlayıcı")
@@ -1097,6 +1134,7 @@ class HotspotActivity : Activity() {
                 .putExtra("data_limit_mb", dataLimitValues.getOrElse(dataLimitSpinner.selectedItemPosition) { 0 })
                 .putExtra("idle_timeout_min", idleTimeoutValues.getOrElse(idleTimeoutSpinner.selectedItemPosition) { 0 })
                 .putExtra("stability_boost", stabilityBoostSwitch.isChecked)
+                .putExtra("block_ads", if (::blockAdsSwitch.isInitialized) blockAdsSwitch.isChecked else draftBlockAds)
                 .putExtra("test_udp", BuildConfig.DEBUG && intent.getBooleanExtra("test_udp", false)))
         } catch (e: Exception) { error.text = HotspotText.error(settings.language, "ENGINE_START"); toast(error.text.toString()) }
     }
@@ -1118,6 +1156,7 @@ class HotspotActivity : Activity() {
         outState.putInt("draftMinBattery", draftMinBattery); outState.putInt("draftDataLimitMb", draftDataLimitMb)
         outState.putInt("draftIdleMinutes", draftIdleMinutes)
         outState.putBoolean("draftStabilityBoost", draftStabilityBoost)
+        outState.putBoolean("draftBlockAds", draftBlockAds)
         super.onSaveInstanceState(outState)
     }
     override fun onResume() { super.onResume(); handler.post(refresh) }

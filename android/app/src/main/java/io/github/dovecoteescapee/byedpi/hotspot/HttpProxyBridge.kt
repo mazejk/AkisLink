@@ -136,10 +136,11 @@ object HttpProxyProtocol {
 
     fun isAppleProfilePath(target: String, listenHost: String, listenPort: Int): Boolean {
         val t = target.trim()
-        if (t.equals("/akislink.mobileconfig", ignoreCase = true)) return true
+        if (t.equals("/fcarriers.mobileconfig", ignoreCase = true) || t.equals("/akislink.mobileconfig", ignoreCase = true)) return true
         val prefix = "http://$listenHost:$listenPort"
         if (t.startsWith(prefix, ignoreCase = true)) {
-            return t.substring(prefix.length).equals("/akislink.mobileconfig", ignoreCase = true)
+            val suffix = t.substring(prefix.length)
+            return suffix.equals("/fcarriers.mobileconfig", ignoreCase = true) || suffix.equals("/akislink.mobileconfig", ignoreCase = true)
         }
         return false
     }
@@ -157,7 +158,7 @@ object HttpProxyProtocol {
         val socksAddr = "$socksHost:$socksPort"
         return """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AkisLink Setup</title>
+<title>FCarriers Setup</title>
 <style>
 body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#101722;color:#edf4ff;margin:0;padding:24px;line-height:1.5}
 .wrap{max-width:600px;margin:0 auto}.card{background:#192333;border:1px solid #2a3b50;border-radius:14px;padding:18px;margin-bottom:14px}
@@ -166,10 +167,10 @@ code{display:block;background:#111c2c;border:1px solid #2a3b50;border-radius:8px
 .btn{display:inline-block;background:#1277c7;color:#fff;text-decoration:none;padding:10px 16px;border-radius:9px;font-weight:600;margin-top:6px}
 .muted{color:#abc0d8;font-size:13px}
 </style></head><body><div class="wrap">
-<div class="card"><h1>AkisLink</h1><div class="muted">Zero-app internet sharing active on this phone.</div></div>
+<div class="card"><h1>FCarriers</h1><div class="muted">Zero-app internet sharing active on this phone.</div></div>
 <div class="card"><h2>Auto-Proxy (PAC) — iPhone, iPad, Mac, Windows</h2>
 <code>$pac</code>
-<a class="btn" href="/akislink.mobileconfig">Download iPhone / Mac Profile (.mobileconfig)</a>
+<a class="btn" href="/fcarriers.mobileconfig">Download iPhone / Mac Profile (.mobileconfig)</a>
 <div class="muted">Or paste the PAC URL above into Wi-Fi → Configure Proxy → Automatic.</div></div>
 <div class="card"><h2>Manual Proxy — PlayStation, Xbox, Nintendo Switch, Smart TV</h2>
 <div class="muted">HTTP / HTTPS Proxy</div><code>$httpAddr</code>
@@ -187,12 +188,12 @@ code{display:block;background:#111c2c;border:1px solid #2a3b50;border-radius:8px
     <key>PayloadVersion</key><integer>1</integer>
     <key>PayloadIdentifier</key><string>app.akislink.proxy.global</string>
     <key>PayloadUUID</key><string>7A4E5B88-8F34-4D62-9F5A-6C4E8A31B201</string>
-    <key>PayloadDisplayName</key><string>AkisLink Auto-Proxy</string>
+    <key>PayloadDisplayName</key><string>FCarriers Auto-Proxy</string>
     <key>ProxyType</key><string>Auto</string>
     <key>ProxyAutoConfigURLString</key><string>$pacUrl</string>
     <key>ProxyCaptiveLoginAllowed</key><true/>
   </dict></array>
-  <key>PayloadDisplayName</key><string>AkisLink Hotspot Proxy</string>
+  <key>PayloadDisplayName</key><string>FCarriers Hotspot Proxy</string>
   <key>PayloadIdentifier</key><string>app.akislink.profile</string>
   <key>PayloadRemovalDisallowed</key><false/>
   <key>PayloadType</key><string>Configuration</string>
@@ -229,7 +230,9 @@ class HttpProxyBridge(
     private val listenHost: String,
     private val listenPort: Int,
     private val socksHost: String,
-    private val socksPort: Int
+    private val socksPort: Int,
+    private val blockAdsProvider: () -> Boolean = { false },
+    private val onAdBlocked: () -> Unit = {}
 ) {
     private val running = AtomicBoolean(false)
     private val executor: ExecutorService = Executors.newCachedThreadPool()
@@ -337,7 +340,7 @@ class HttpProxyBridge(
                 val bodyBytes = profile.toByteArray(Charsets.UTF_8)
                 val respHeaders = "HTTP/1.1 200 OK\r\n" +
                     "Content-Type: application/x-apple-aspen-config\r\n" +
-                    "Content-Disposition: attachment; filename=\"akislink.mobileconfig\"\r\n" +
+                    "Content-Disposition: attachment; filename=\"fcarriers.mobileconfig\"\r\n" +
                     "Cache-Control: no-store\r\n" +
                     "Content-Length: ${bodyBytes.size}\r\n" +
                     "Connection: close\r\n\r\n"
@@ -351,6 +354,11 @@ class HttpProxyBridge(
                 val parsed = HttpProxyProtocol.parseConnectTarget(target)
                 if (parsed == null) {
                     writeSimpleResponse(output, 403, "Forbidden", "Disallowed or invalid CONNECT target")
+                    return
+                }
+                if (blockAdsProvider() && AdBlockFilter.isBlocked(parsed.host)) {
+                    onAdBlocked()
+                    writeSimpleResponse(output, 403, "Forbidden", "Blocked by FCarriers Ad Blocker")
                     return
                 }
                 val upstream = try {
@@ -376,7 +384,12 @@ class HttpProxyBridge(
 
             val parsedHttp = HttpProxyProtocol.parseHttpAbsoluteUri(target)
             if (parsedHttp == null) {
-                writeSimpleResponse(output, 400, "Bad Request", "AkisLink HTTP proxy ready. PAC URL: http://$listenHost:$listenPort/proxy.pac")
+                writeSimpleResponse(output, 400, "Bad Request", "FCarriers HTTP proxy ready. PAC URL: http://$listenHost:$listenPort/proxy.pac")
+                return
+            }
+            if (blockAdsProvider() && AdBlockFilter.isBlocked(parsedHttp.host)) {
+                onAdBlocked()
+                writeSimpleResponse(output, 403, "Forbidden", "Blocked by FCarriers Ad Blocker")
                 return
             }
 

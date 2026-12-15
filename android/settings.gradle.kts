@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "AkisLink"
+rootProject.name = "FCarriers"
 include(":app")

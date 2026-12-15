@@ -23,7 +23,7 @@ class HotspotService : LifecycleService() {
     companion object {
         @Volatile var status = "Stopped"
         @Volatile var isActive = false
-        @Volatile var hotspotName = "DIRECT-AL-AkisLink"
+        @Volatile var hotspotName = "DIRECT-FC-FCarriers"
         @Volatile var hotspotPassword = ""
         @Volatile var proxyAddress = ""
         @Volatile var httpProxyAddress = ""
@@ -45,6 +45,10 @@ class HotspotService : LifecycleService() {
         @Volatile var currentTotalBps = 0L
         @Volatile var liveBypassEnabled = false
         @Volatile var liveStrategy = HotspotConfig.STRATEGY_DIRECT
+        @Volatile var liveBlockAds = false
+        @Volatile var blockedAdsCount = 0L
+        @Volatile private var activeEngineRef: ByeDpiProxy? = null
+        private val httpBlockedAds = java.util.concurrent.atomic.AtomicLong(0L)
         @Volatile private var baseRxBytes = -1L
         @Volatile private var baseTxBytes = -1L
         @Volatile private var lastSampleMs = 0L
@@ -61,6 +65,8 @@ class HotspotService : LifecycleService() {
                 currentRxBps = 0L; currentTxBps = 0L; currentTotalBps = 0L
                 return
             }
+            val nativeAds = runCatching { activeEngineRef?.getBlockedAdsCount() ?: 0L }.getOrDefault(0L)
+            blockedAdsCount = httpBlockedAds.get() + nativeAds
             val uid = Process.myUid()
             val rx = TrafficStats.getUidRxBytes(uid)
             val tx = TrafficStats.getUidTxBytes(uid)
@@ -139,6 +145,7 @@ class HotspotService : LifecycleService() {
     private var dataLimitMb = 0
     private var idleTimeoutMinutes = 0
     private var stabilityBoost = true
+    private var blockAds = false
     private var idleSinceMs = 0L
     private var testUdp = false
     private var password = ""
@@ -356,6 +363,16 @@ class HotspotService : LifecycleService() {
             }
             return START_NOT_STICKY
         }
+        if (intent?.action == "SET_ADBLOCK") {
+            val enabled = intent.getBooleanExtra("block_ads", false)
+            blockAds = enabled
+            liveBlockAds = enabled
+            runCatching { proxy?.setBlockAds(enabled) }
+            appliedConfig = appliedConfig?.copy(blockAds = enabled)
+            record(if (enabled) "ADBLOCK_ON" else "ADBLOCK_OFF")
+            if (active || stopping) foreground()
+            return START_NOT_STICKY
+        }
         if (intent?.action != "START") { stopSelf(); return START_NOT_STICKY }
         foreground()
         if (active || stopping) return START_NOT_STICKY
@@ -393,6 +410,10 @@ class HotspotService : LifecycleService() {
         dataLimitMb = intent.getIntExtra("data_limit_mb", savedConfig.dataLimitMb).coerceIn(0, 1048576)
         idleTimeoutMinutes = intent.getIntExtra("idle_timeout_min", savedConfig.idleTimeoutMinutes).coerceIn(0, 720)
         stabilityBoost = intent.getBooleanExtra("stability_boost", savedConfig.stabilityBoost)
+        blockAds = intent.getBooleanExtra("block_ads", savedConfig.blockAds)
+        liveBlockAds = blockAds
+        httpBlockedAds.set(0L)
+        blockedAdsCount = 0L
         testUdp = BuildConfig.DEBUG && intent.getBooleanExtra("test_udp", false)
         report("Waiting for upstream network…")
         transition(SessionPhase.WAIT_MOBILE)
@@ -498,9 +519,10 @@ class HotspotService : LifecycleService() {
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "sharing") else Notification.Builder(this)
         val ready = active && sessionState.phase == SessionPhase.READY
         val title = if (ready) {
-            "AkisLink • " + (if (bypass) t("Bypass ON", "Engel Aşma AÇIK") else t("Direct", "Doğrudan"))
+            val adTag = if (blockAds) " • " + t("AdBlock", "Reklamsız") else ""
+            "FCarriers • " + (if (bypass) t("Bypass ON", "Engel Aşma AÇIK") else t("Direct", "Doğrudan")) + adTag
         } else {
-            "AkisLink"
+            "FCarriers"
         }
         val content = if (ready) {
             val speed = "${HotspotConfig.formatBytes(currentTotalBps)}/s"
@@ -642,12 +664,15 @@ class HotspotService : LifecycleService() {
         proxyAddress = address
         val engine = ByeDpiProxy()
         proxy = engine
+        activeEngineRef = engine
         transition(SessionPhase.START_FORWARDER)
         lifecycleScope.launch {
             try {
                 val useDefaultRoute = (upstream == HotspotConfig.UPSTREAM_SYSTEM_VPN)
                 engine.setUseDefaultRoute(useDefaultRoute)
                 engine.setMobileNetwork(if (useDefaultRoute) 0L else mobile.networkHandle)
+                engine.resetBlockedAdsCount()
+                engine.setBlockAds(blockAds)
                 val enginePort = if (usb) USB_BACKEND_PORT else PORT
                 val args = HotspotConfig.buildEngineArgs(address, enginePort, strategy, bypass, customArgs)
                 val prepared = ByeDpiProxy.engineLock.withLock {
@@ -661,7 +686,15 @@ class HotspotService : LifecycleService() {
                 }
                 if (enableHttpProxy) {
                     runCatching {
-                        val bridge = HttpProxyBridge(address, HTTP_PORT, address, PORT)
+                        val bridge = HttpProxyBridge(
+                            address, HTTP_PORT, address, PORT,
+                            blockAdsProvider = { liveBlockAds },
+                            onAdBlocked = {
+                                val httpCount = httpBlockedAds.incrementAndGet()
+                                val nativeCount = runCatching { proxy?.getBlockedAdsCount() ?: 0L }.getOrDefault(0L)
+                                blockedAdsCount = httpCount + nativeCount
+                            }
+                        )
                         bridge.start()
                         httpBridge = bridge
                         httpProxyAddress = "$address:$HTTP_PORT"
@@ -671,10 +704,10 @@ class HotspotService : LifecycleService() {
                     }
                 }
                 cpuLock = getSystemService(PowerManager::class.java)
-                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AkisLink:Sharing").apply { acquire() }
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FCarriers:Sharing").apply { acquire() }
                 if (!usb && !usbRndis) {
                     val wifiManager = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
-                    wifiLock = wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "AkisLink:WiFi")
+                    wifiLock = wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "FCarriers:WiFi")
                         .apply { acquire() }
                 }
                 worker = lifecycleScope.launch(Dispatchers.IO) {
@@ -759,6 +792,7 @@ class HotspotService : LifecycleService() {
                 val useDefaultRoute = (upstream == HotspotConfig.UPSTREAM_SYSTEM_VPN)
                 newEngine.setUseDefaultRoute(useDefaultRoute)
                 newEngine.setMobileNetwork(if (useDefaultRoute) 0L else (network?.networkHandle ?: 0L))
+                newEngine.setBlockAds(blockAds)
                 val enginePort = if (usb) USB_BACKEND_PORT else PORT
                 val args = HotspotConfig.buildEngineArgs(address, enginePort, strategy, bypass, customArgs)
                 val prepared = ByeDpiProxy.engineLock.withLock {
@@ -766,6 +800,7 @@ class HotspotService : LifecycleService() {
                 }
                 check(prepared) { "Hot-swap socket bind failed" }
                 proxy = newEngine
+                activeEngineRef = newEngine
                 hotSwapping = false
 
                 worker = lifecycleScope.launch(Dispatchers.IO) {
@@ -820,8 +855,10 @@ class HotspotService : LifecycleService() {
                 withTimeoutOrNull(3000L) { worker?.join() }
                 engine.setUseDefaultRoute(false)
                 engine.setMobileNetwork(0)
+                engine.setBlockAds(false)
             }
-            worker = null; proxy = null; network = null; isUsbMode = false; isUsbRndisMode = false
+            worker = null; proxy = null; activeEngineRef = null; network = null; isUsbMode = false; isUsbRndisMode = false
+            liveBlockAds = false; blockedAdsCount = 0L; httpBlockedAds.set(0L)
             hotspotPassword = ""
             connectedClients = 0; connectedClientNames = emptyList(); sessionStartMs = 0L
             baseRxBytes = -1L; baseTxBytes = -1L; effectiveSessionBytes = 0L
@@ -860,9 +897,10 @@ class HotspotService : LifecycleService() {
                 withTimeoutOrNull(1500L) { worker?.join() }
                 runCatching { engine.setUseDefaultRoute(false) }
                 runCatching { engine.setMobileNetwork(0) }
+                runCatching { engine.setBlockAds(false) }
             }
         }
-        worker = null; proxy = null; network = null
+        worker = null; proxy = null; activeEngineRef = null; network = null
         hotspotPassword = ""
         isUsbMode = false; isUsbRndisMode = false; connectedClientNames = emptyList()
         runCatching { unregisterReceiver(receiver) }

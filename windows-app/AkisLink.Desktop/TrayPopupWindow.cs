@@ -41,7 +41,7 @@ public sealed class TrayPopupWindow : Window
 
         panel.Children.Add(new TextBlock
         {
-            Text = "AkisLink",
+            Text = "FCarriers",
             FontSize = 21,
             FontWeight = FontWeights.SemiBold,
             Margin = new Thickness(0, 0, 0, 2)

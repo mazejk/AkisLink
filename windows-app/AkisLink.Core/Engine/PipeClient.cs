@@ -7,7 +7,7 @@ namespace AkisLink.Core.Engine;
 
 public static class PipeClient
 {
-    public const string PipeName = "AkisLinkServicePipe";
+    public const string PipeName = "FCarriersServicePipe";
 
     public static async Task<PipeReply?> SendAsync(PipeCommand command, string pipeName = PipeName, int timeoutMs = 800, CancellationToken ct = default)
     {

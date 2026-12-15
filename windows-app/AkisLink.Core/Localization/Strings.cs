@@ -8,8 +8,8 @@ public static class Strings
     public static string RecoveryMessage(string lang, string code) => code switch
     {
         "CLIENT_ALREADY_RUNNING" => T(lang,
-            "Another AkisLink session is already running. Disconnect it before starting a new one.",
-            "Başka bir AkisLink oturumu zaten çalışıyor. Yenisini başlatmadan önce bağlantıyı kesin."),
+            "Another FCarriers session is already running. Disconnect it before starting a new one.",
+            "Başka bir FCarriers oturumu zaten çalışıyor. Yenisini başlatmadan önce bağlantıyı kesin."),
         "WIFI_TIMEOUT" => T(lang,
             "Phone Wi-Fi was not joined. Start the phone hotspot, save its password once via Join Wi-Fi… (or join in Windows Wi-Fi), then retry.",
             "Telefon Wi-Fi ağına katılınamadı. Telefon erişim noktasını başlatın, parolasını bir kez Wi-Fi'a katıl… ile kaydedin (veya Windows Wi-Fi'dan katılın) ve tekrar deneyin."),
@@ -20,8 +20,8 @@ public static class Strings
             "No authorized USB Android phone was found. Plug in the cable, enable USB debugging, accept the prompt on your phone, and retry.",
             "Yetkili USB Android telefonu bulunamadı. Kabloyu takın, USB hata ayıklamayı açın, telefondaki izni onaylayıp tekrar deneyin."),
         "USB_RNDIS_MISSING" => T(lang,
-            "No Android USB Tethering adapter was detected. Plug in your USB cable, enable USB Tethering on the phone, start USB Direct in AkisLink, and retry.",
-            "Android USB İnternet Paylaşımı bağdaştırıcısı algılanamadı. USB kablosunu takın, telefonda USB internet paylaşımını açın, AkisLink'te USB Doğrudan'ı başlatıp tekrar deneyin."),
+            "No Android USB Tethering adapter was detected. Plug in your USB cable, enable USB Tethering on the phone, start USB Direct in FCarriers, and retry.",
+            "Android USB İnternet Paylaşımı bağdaştırıcısı algılanamadı. USB kablosunu takın, telefonda USB internet paylaşımını açın, FCarriers'te USB Doğrudan'ı başlatıp tekrar deneyin."),
         "PHONE_UNREACHABLE" => T(lang,
             "The phone forwarder is unreachable. Start sharing on the phone and check its address and port in Settings.",
             "Telefon ileticisine ulaşılamıyor. Telefonda paylaşımı başlatın ve Ayarlar'dan adres ile bağlantı noktasını kontrol edin."),

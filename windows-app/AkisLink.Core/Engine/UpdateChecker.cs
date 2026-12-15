@@ -15,7 +15,14 @@ public static class UpdateChecker
 {
     // Query the releases list (instead of /releases/latest) so pre-releases like v2.0.0-preview.x are also detected.
     private const string DefaultReleasesApi = "https://api.github.com/repos/mazejk/AkisLink/releases?per_page=10";
-    private const string TrustedDownloadPrefix = "https://github.com/mazejk/AkisLink/releases/download/";
+    private static readonly string[] TrustedDownloadPrefixes =
+    [
+        "https://github.com/mazejk/FCarriers/releases/download/",
+        "https://github.com/mazejk/AkisLink/releases/download/"
+    ];
+
+    private static bool IsTrustedDownloadUrl(string url) =>
+        TrustedDownloadPrefixes.Any(prefix => url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     public static int CompareVersions(string? currentRaw, string? latestRaw)
     {
@@ -122,7 +129,7 @@ public static class UpdateChecker
                 string name = asset.TryGetProperty("name", out var n) ? (n.GetString() ?? "") : "";
                 string dl = asset.TryGetProperty("browser_download_url", out var b) ? (b.GetString() ?? "") : "";
                 if (name.EndsWith("-setup-x64.exe", StringComparison.OrdinalIgnoreCase)
-                    && dl.StartsWith(TrustedDownloadPrefix, StringComparison.OrdinalIgnoreCase))
+                    && IsTrustedDownloadUrl(dl))
                 {
                     installerUrl = dl;
                     break;
@@ -144,7 +151,7 @@ public static class UpdateChecker
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
             using var req = new HttpRequestMessage(HttpMethod.Get, apiUrl);
-            req.Headers.TryAddWithoutValidation("User-Agent", $"AkisLink/{currentVersion}");
+            req.Headers.TryAddWithoutValidation("User-Agent", $"FCarriers/{currentVersion}");
             req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
             using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
@@ -166,19 +173,19 @@ public static class UpdateChecker
         IProgress<int>? progress = null,
         CancellationToken ct = default)
     {
-        if (!downloadUrl.StartsWith(TrustedDownloadPrefix, StringComparison.OrdinalIgnoreCase))
+        if (!IsTrustedDownloadUrl(downloadUrl))
         {
             throw new InvalidOperationException("Untrusted update download URL.");
         }
         string safeVer = new string(version.Where(c => char.IsLetterOrDigit(c) || c is '.' or '-').ToArray());
-        string targetPath = Path.Combine(Path.GetTempPath(), $"AkisLink-{safeVer}-setup-x64.exe");
+        string targetPath = Path.Combine(Path.GetTempPath(), $"FCarriers-{safeVer}-setup-x64.exe");
         string tempPath = $"{targetPath}.{Guid.NewGuid():N}.part";
 
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
             using var req = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
-            req.Headers.TryAddWithoutValidation("User-Agent", $"AkisLink/{version}");
+            req.Headers.TryAddWithoutValidation("User-Agent", $"FCarriers/{version}");
             using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             resp.EnsureSuccessStatusCode();
 

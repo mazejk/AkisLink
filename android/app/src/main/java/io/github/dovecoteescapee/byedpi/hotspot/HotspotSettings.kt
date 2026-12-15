@@ -8,7 +8,7 @@ data class SavedAndroidProfile(val name: String, val config: HotspotConfig, val 
 
 class HotspotSettings(context: Context) {
     private val prefs = context.getSharedPreferences("hotspot", Context.MODE_PRIVATE)
-    val name: String get() = prefs.getString("name", "DIRECT-AL-AkisLink")!!
+    val name: String get() = prefs.getString("name", "DIRECT-FC-FCarriers")!!
     val password: String get() = prefs.getString("password", null) ?: HotspotConfig.generateEasyPassword()
         .also { prefs.edit().putString("password", it).apply() }
     val band: Int get() = prefs.getInt("band", 0).coerceIn(0, 2)
@@ -23,6 +23,7 @@ class HotspotSettings(context: Context) {
     val dataLimitMb: Int get() = prefs.getInt("dataLimitMb", 0).coerceIn(0, 1048576)
     val idleTimeoutMinutes: Int get() = prefs.getInt("idleTimeoutMinutes", 0).coerceIn(0, 720)
     val stabilityBoost: Boolean get() = prefs.getBoolean("stabilityBoost", true)
+    val blockAds: Boolean get() = prefs.getBoolean("blockAds", false)
     var allowAutomation: Boolean
         get() = prefs.getBoolean("allowAutomation", false)
         set(value) { prefs.edit().putBoolean("allowAutomation", value).apply() }
@@ -50,7 +51,7 @@ class HotspotSettings(context: Context) {
 
     val config: HotspotConfig get() = HotspotConfig(
         name, password, band, strategy, bypass, customArgs,
-        upstream, httpProxy, minBatteryPercent, dataLimitMb, idleTimeoutMinutes, stabilityBoost
+        upstream, httpProxy, minBatteryPercent, dataLimitMb, idleTimeoutMinutes, stabilityBoost, blockAds
     )
 
     fun save(
@@ -65,11 +66,12 @@ class HotspotSettings(context: Context) {
         minBatteryPercent: Int = this.minBatteryPercent,
         dataLimitMb: Int = this.dataLimitMb,
         idleTimeoutMinutes: Int = this.idleTimeoutMinutes,
-        stabilityBoost: Boolean = this.stabilityBoost
+        stabilityBoost: Boolean = this.stabilityBoost,
+        blockAds: Boolean = this.blockAds
     ) {
         HotspotConfig(
             name, password, band, strategy, bypass, customArgs,
-            upstream, httpProxy, minBatteryPercent, dataLimitMb, idleTimeoutMinutes, stabilityBoost
+            upstream, httpProxy, minBatteryPercent, dataLimitMb, idleTimeoutMinutes, stabilityBoost, blockAds
         ).validate()
         prefs.edit()
             .putString("name", name)
@@ -84,13 +86,18 @@ class HotspotSettings(context: Context) {
             .putInt("dataLimitMb", dataLimitMb)
             .putInt("idleTimeoutMinutes", idleTimeoutMinutes)
             .putBoolean("stabilityBoost", stabilityBoost)
+            .putBoolean("blockAds", blockAds)
             .apply()
     }
 
     fun save(config: HotspotConfig) = save(
         config.name, config.password, config.band, config.strategy, config.bypass, config.customArgs,
-        config.upstream, config.httpProxy, config.minBatteryPercent, config.dataLimitMb, config.idleTimeoutMinutes, config.stabilityBoost
+        config.upstream, config.httpProxy, config.minBatteryPercent, config.dataLimitMb, config.idleTimeoutMinutes, config.stabilityBoost, config.blockAds
     )
+
+    fun saveBlockAdsOnly(enabled: Boolean) {
+        prefs.edit().putBoolean("blockAds", enabled).apply()
+    }
 
     fun saveBypassOnly(strategy: Int, bypass: Boolean, customArgs: String = this.customArgs) {
         save(name, password, band, strategy, bypass, customArgs)
@@ -145,7 +152,7 @@ class HotspotSettings(context: Context) {
     }
 
     fun exportJson(includePassword: Boolean = false): String = JSONObject().apply {
-        put("format", "akislink-android-v1")
+        put("format", "fcarriers-android-v1")
         put("transportMode", transportMode)
         put("simpleMode", simpleMode)
         put("config", configToJson(config, includePassword))
@@ -187,10 +194,11 @@ class HotspotSettings(context: Context) {
             put("dataLimitMb", cfg.dataLimitMb)
             put("idleTimeoutMinutes", cfg.idleTimeoutMinutes)
             put("stabilityBoost", cfg.stabilityBoost)
+            put("blockAds", cfg.blockAds)
         }
 
         fun configFromJson(obj: JSONObject, fallbackPassword: String): HotspotConfig = HotspotConfig(
-            name = obj.optString("name", "DIRECT-AL-AkisLink"),
+            name = obj.optString("name", "DIRECT-FC-FCarriers"),
             password = obj.optString("password", "").ifEmpty { fallbackPassword },
             band = obj.optInt("band", 0).coerceIn(0, 2),
             strategy = obj.optInt("strategy", HotspotConfig.STRATEGY_DIRECT).coerceIn(0, HotspotConfig.MAX_STRATEGY),
@@ -201,7 +209,8 @@ class HotspotSettings(context: Context) {
             minBatteryPercent = obj.optInt("minBatteryPercent", 0).coerceIn(0, 50),
             dataLimitMb = obj.optInt("dataLimitMb", 0).coerceIn(0, 1048576),
             idleTimeoutMinutes = obj.optInt("idleTimeoutMinutes", 0).coerceIn(0, 720),
-            stabilityBoost = obj.optBoolean("stabilityBoost", true)
+            stabilityBoost = obj.optBoolean("stabilityBoost", true),
+            blockAds = obj.optBoolean("blockAds", false)
         )
     }
 }

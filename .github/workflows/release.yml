@@ -71,7 +71,7 @@ jobs:
         run: |
           $smokeDir = Join-Path $PWD '.tools\release-smoke'
           New-Item -ItemType Directory -Path $smokeDir -Force | Out-Null
-          $proc = Start-Process -FilePath '.\windows-app\AkisLink.Desktop\bin\Release\net10.0-windows\AkisLink.exe' `
+          $proc = Start-Process -FilePath '.\windows-app\AkisLink.Desktop\bin\Release\net10.0-windows\FCarriers.exe' `
             -ArgumentList @('--smoke-test', '--smoke-dir', $smokeDir) -Wait -PassThru
           Get-Content -LiteralPath (Join-Path $smokeDir 'native-smoke-result.txt') -Raw
           if ($proc.ExitCode -ne 0) { throw "Native WPF smoke test failed." }
@@ -143,12 +143,12 @@ jobs:
             export AKISLINK_SIGNING_ALIAS="${AKISLINK_SIGNING_ALIAS:-splitwire}"
             ./android/gradlew -p android assembleRelease --console=plain --no-daemon
             APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
-            APK_OUT="release-android/AkisLink-${RELEASE_VER}.apk"
+            APK_OUT="release-android/FCarriers-${RELEASE_VER}.apk"
             "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$APK_SRC"
           else
             ./android/gradlew -p android assembleDebug --console=plain --no-daemon
             APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
-            APK_OUT="release-android/AkisLink-${RELEASE_VER}-android.apk"
+            APK_OUT="release-android/FCarriers-${RELEASE_VER}-android.apk"
           fi
           unzip -p "$APK_SRC" lib/arm64-v8a/libbyedpi.so > /tmp/libbyedpi.so
           readelf -lW /tmp/libbyedpi.so | awk '/LOAD/ { if ($NF != "0x4000") exit 1 }'
@@ -200,34 +200,32 @@ jobs:
             IS_PRE="false"
           fi
           cat > release-notes.md <<EOF
-          ## AkisLink v${VER}
+          ## FCarriers v${VER}
 
-          **Author:** [mazejk](https://github.com/mazejk)
+          **Author:** [mazejk](https://github.com/mazejk) *(formerly AkisLink)*
 
           ### Quick Setup (English)
-          1. **Windows (Recommended — 1-Click Installer):** Download and run \`AkisLink-${VER}-setup-x64.exe\`. *No .NET install or separate \`sing-box.exe\` download needed!* Keep **"Install Background Routing Service"** checked to eliminate UAC popups on Connect. *(For portable use, extract \`AkisLink-${VER}-windows-portable-x64.zip\` and run \`AkisLink.exe\`.)*
-          2. **Android (Android 10+ ARM64):** Install the attached \`.apk\` on your phone.
-          3. **Connect:** Pick **Wi-Fi Hotspot**, **USB Direct (No ADB)**, or **USB Cable (ADB)** — or use **System Proxy Only** on locked Windows PCs without Administrator rights.
+          1. **Windows (Recommended — 1-Click Installer):** Download and run \`FCarriers-${VER}-setup-x64.exe\`. *No .NET install or separate \`sing-box.exe\` download needed!* Keep **"Install Background Routing Service"** checked to eliminate UAC popups on Connect. Automatically migrates settings and replaces older AkisLink installs seamlessly. *(For portable use, extract \`FCarriers-${VER}-windows-portable-x64.zip\` and run \`FCarriers.exe\`.)*
+          2. **Android (Android 10+ ARM64):** Install \`FCarriers-${VER}.apk\` on your phone (updates cleanly over signed AkisLink v3.1.2 with zero uninstall needed).
+          3. **Connect:** Pick **Wi-Fi Hotspot** (1-click auto-join after saving password once), **USB Direct (No ADB)**, or **USB Cable (ADB)** — or use **System Proxy Only** on locked Windows PCs without Administrator rights.
           4. **iPhone / Mac / PlayStation / Switch / Smart TV:** Join the phone's Wi-Fi network and open \`http://192.168.49.1:8080/\` in a browser.
 
           ---
 
           ### Hızlı Kurulum (Türkçe)
-          1. **Windows (Önerilen — Tek Tık Kurulum):** \`AkisLink-${VER}-setup-x64.exe\` dosyasını indirip çalıştırın. *.NET veya ayrı \`sing-box.exe\` kurulumu gerekmez!* Kurulumda **"Arka Plan Yönlendirme Hizmetini kur"** kutusunu işaretli bırakırsanız bir daha yönetici onayı çıkmaz. *(Kurulumsuz kullanım için \`windows-portable-x64.zip\` dosyasını açıp \`AkisLink.exe\` çalıştırabilirsiniz.)*
-          2. **Android (Android 10+ ARM64):** İndirdiğiniz \`.apk\` dosyasını telefonunuza kurun.
-          3. **Bağlanın:** **Wi-Fi**, **USB Doğrudan (ADB'siz, en hızlı)** veya **USB ADB** seçip bağlanın.
+          1. **Windows (Önerilen — Tek Tık Kurulum):** \`FCarriers-${VER}-setup-x64.exe\` dosyasını indirip çalıştırın. *.NET veya ayrı \`sing-box.exe\` kurulumu gerekmez!* Eski AkisLink ayarlarını otomatik taşır ve hizmetini günceller. *(Kurulumsuz kullanım için \`windows-portable-x64.zip\` dosyasını açıp \`FCarriers.exe\` çalıştırabilirsiniz.)*
+          2. **Android (Android 10+ ARM64):** \`FCarriers-${VER}.apk\` dosyasını telefonunuza kurun (imzalı AkisLink v3.1.2 üzerine doğrudan güncellenir).
+          3. **Bağlanın:** **Wi-Fi** (otomatik katılım), **USB Doğrudan (ADB'siz, en hızlı)** veya **USB ADB** seçip bağlanın.
 
           ### Highlights (v${VER})
-          - **Signed Release Android APK (Seamless In-Place Updates):**
-            - Android APKs are now built as R8-minified, permanently signed release builds (\`AkisLink-${VER}.apk\`, package \`app.akislink.hotspot.release\`). If upgrading from an earlier debug APK (\`AkisLink-*-android.apk\`), uninstall the old debug build once — all future releases will update cleanly in-place with zero package-conflict errors.
-          - **Automatic Phone Wi-Fi Connection (Windows):**
-            - **1-Click Wi-Fi Auto-Join:** Clicking **Connect** (in both Full TUN and No-Admin System Proxy modes) now automatically joins your saved phone Wi-Fi profile (\`DIRECT-AL-*\`) — even when disconnected or switching from another Wi-Fi network — and actively scans/joins during \`WAIT_WIFI\` if you click Connect before starting phone sharing.
-            - **One-Time \`Join Wi-Fi…\` Save & Connect:** Saves the phone hotspot as an all-user Windows WLAN profile with \`<connectionMode>auto</connectionMode>\` enabled by default and immediately starts AkisLink routing in one step.
-            - **Hands-Free Background Auto-Connect:** When enabled in Settings and Windows Wi-Fi is idle, AkisLink scans periodically, auto-joins your saved phone hotspot as soon as it broadcasts in range (without hijacking an active home/campus Wi-Fi), and connects routing automatically.
-            - **Live Range Readiness & Smarter \`Detect Wi-Fi\`:** The Connection page now detects when your phone's hotspot is broadcasting in range and ready to auto-join, and **Detect Wi-Fi** discovers nearby \`DIRECT-AL-*\` hotspots before Windows connects.
-          - **v3.1 Stability, Performance & QoL Foundation:**
-            - 60+ verified stability & security fixes across Windows Core/Service/WPF and Android Native ByeDPI C/JNI, 256 KB TCP buffers + keepalive + 64-entry DNS cache, screen-wake modem nudge, live notification \`Bypass ON / OFF\` toggle, fast-path connect, 1-click Apply & Reconnect, Session Data Cap bar, live tray stats, keyboard shortcuts, and silent startup update checks.
-          - Native compiled \`.NET 10\` Windows desktop app + optional Background Service (zero repeated UAC prompts), No-Admin System Proxy mode, Wi-Fi Hotspot / USB Direct (No ADB) / USB ADB transports, RFC 1928 multi-destination SOCKS5 UDP, Live Android DPI Preset Hot-Swap, and bilingual **English / Türkçe** UI.
+          - **Rebranded to FCarriers:** Fresh, authentic, collision-free name across Windows, Android, installer, service, and Wi-Fi SSID (\`DIRECT-FC-FCarriers\`) — while keeping seamless in-place upgrades from AkisLink (auto-migrating Windows settings/service and preserving the signed Android package ID).
+          - **Built-in Ad & Tracker Blocker (Windows + Android):**
+            - **Windows:** Promoted out of Advanced Mode into a 1-click toggle visible right in Simple Mode, backed by **AdGuard DoH DNS** + **100+ curated ad/tracker/popup/telemetry domain rules**.
+            - **Android (protects all shared devices — PC, iPhone, Mac, consoles, Smart TVs):** New **live zero-disconnect Ad & Tracker Blocker** switch right on the Home screen blocking ad/tracker domains in both **HTTP/PAC Proxy (\`:8080\`)** and **Native ByeDPI SOCKS5 (\`:1080\`)** with a live blocked-ads counter.
+          - **Zero 24/7 Windows Location Icon Fix:**
+            - Replaced continuous \`wlanapi.dll\` polling while minimized/idle or connected with OS **\`NetworkChange\` events** and IP Helper NIC checks (zero Location triggers on Windows 11 24H2 while sitting in the tray or browsing).
+          - **Automatic Phone Wi-Fi Connection & Signed Release APKs:**
+            - 1-click auto-join on Connect (TUN & System Proxy), one-time \`Join Wi-Fi…\` save-and-connect, hands-free Auto-Connect when Wi-Fi is idle, and R8-minified permanently signed Android release APKs.
 
           ### Verification & Notices
           - Verify checksums using \`SHA256SUMS.txt\`.
@@ -238,6 +236,6 @@ jobs:
           PRE_FLAG=""
           if [ "$IS_PRE" = "true" ]; then PRE_FLAG="--prerelease"; fi
           gh release create "$TAG" dist/* \
-            --title "AkisLink ${VER}" \
+            --title "FCarriers ${VER}" \
             --notes-file release-notes.md \
             $PRE_FLAG

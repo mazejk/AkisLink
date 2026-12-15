@@ -40,7 +40,7 @@ public sealed class SetupWizardWindow : Window
             : _draft.ConnectionMode == "usb_rndis" ? 1
             : 0;
 
-        Title = "AkisLink";
+        Title = "FCarriers";
         Width = 620;
         Height = 540;
         MinWidth = 540;
@@ -234,7 +234,7 @@ public sealed class SetupWizardWindow : Window
 
     private void RenderStep()
     {
-        Title = T("AkisLink Quick Setup", "AkisLink Hızlı Kurulum");
+        Title = T("FCarriers Quick Setup", "FCarriers Hızlı Kurulum");
         _stepBadge.Text = T($"Step {_step + 1} of 4", $"Adım {_step + 1} / 4");
         _skipBtn.Content = T("Skip setup", "Kurulumu atla");
         _backBtn.Content = T("Back", "Geri");
@@ -245,7 +245,7 @@ public sealed class SetupWizardWindow : Window
         switch (_step)
         {
             case 0:
-                _titleText.Text = T("Welcome to AkisLink", "AkisLink'e Hoş Geldiniz");
+                _titleText.Text = T("Welcome to FCarriers", "FCarriers'e Hoş Geldiniz");
                 _subtitleText.Text = T("Choose your language and look. You can change these anytime.", "Dilinizi ve görünümünüzü seçin. Bunları istediğiniz zaman değiştirebilirsiniz.");
                 _bodyPanel.Children.Add(new TextBlock { Text = "Language / Dil", FontSize = 13, Foreground = (System.Windows.Media.Brush)Resources["Muted"], Margin = new Thickness(0, 4, 0, 6) });
                 var langRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
@@ -271,7 +271,7 @@ public sealed class SetupWizardWindow : Window
                 break;
 
             case 1:
-                _titleText.Text = T("How simple should AkisLink be?", "AkisLink ne kadar sade olsun?");
+                _titleText.Text = T("How simple should FCarriers be?", "FCarriers ne kadar sade olsun?");
                 _subtitleText.Text = T("Pick the interface that feels most comfortable. You can switch modes anytime in Settings.", "Size en rahat gelen arayüzü seçin. Ayarlar'dan istediğiniz zaman geçiş yapabilirsiniz.");
                 _bodyPanel.Children.Add(MakeOptionCard(
                     T("Simple Mode (Recommended)", "Basit Mod (Önerilen)"),
@@ -286,7 +286,7 @@ public sealed class SetupWizardWindow : Window
                 break;
 
             case 2:
-                _titleText.Text = T("How will you use AkisLink?", "AkisLink'i nasıl kullanacaksınız?");
+                _titleText.Text = T("How will you use FCarriers?", "FCarriers'i nasıl kullanacaksınız?");
                 _subtitleText.Text = T("We'll apply smart starting settings for you (Data Saver stays off by default).", "Sizin için en uygun başlangıç ayarlarını hazırlayalım (Veri Tasarrufu varsayılan kapalıdır).");
                 _bodyPanel.Children.Add(MakeOptionCard(
                     T("Everyday Wireless (Wi-Fi Hotspot)", "Günlük Kablosuz Kullanım (Wi-Fi)"),

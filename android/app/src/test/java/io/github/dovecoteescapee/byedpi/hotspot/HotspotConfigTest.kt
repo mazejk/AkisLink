@@ -30,6 +30,7 @@ class HotspotConfigTest {
             assertTrue("Expected validation failure for $config", runCatching { config.validate() }.isFailure)
         }
         working.validate()
+        working.copy(name = "DIRECT-FC-FCarriers").validate()
         working.copy(name = "DIRECT-SW-SplitWire").validate()
         working.copy(strategy = HotspotConfig.STRATEGY_SMART_AUTO_OOB).validate()
         working.copy(strategy = HotspotConfig.STRATEGY_OOB_UDP_FAKE).validate()
@@ -208,13 +209,14 @@ class HotspotConfigTest {
         assertTrue(HttpProxyProtocol.isPacPath("/proxy.pac", "192.168.49.1", 8080))
         assertTrue(HttpProxyProtocol.isPacPath("http://192.168.49.1:8080/proxy.pac", "192.168.49.1", 8080))
         assertTrue(HttpProxyProtocol.isSetupPortalPath("/", "192.168.49.1", 8080))
+        assertTrue(HttpProxyProtocol.isAppleProfilePath("/fcarriers.mobileconfig", "192.168.49.1", 8080))
         assertTrue(HttpProxyProtocol.isAppleProfilePath("/akislink.mobileconfig", "192.168.49.1", 8080))
         val pac = HttpProxyProtocol.buildPacScript("192.168.49.1", 8080, "192.168.49.1", 1080)
         assertTrue(pac.contains("PROXY 192.168.49.1:8080; SOCKS5 192.168.49.1:1080; DIRECT"))
         assertTrue(pac.contains("192.168.0.0"))
         assertTrue("PAC script must guard isInNet behind IPv4 regex to avoid DNS timeouts", pac.contains("""/^\d{1,3}(\.\d{1,3}){3}${'$'}/.test(host)"""))
         val html = HttpProxyProtocol.buildSetupHtml("192.168.49.1", 8080, "192.168.49.1", 1080)
-        assertTrue(html.contains("/akislink.mobileconfig") && html.contains("192.168.49.1:8080"))
+        assertTrue(html.contains("/fcarriers.mobileconfig") && html.contains("192.168.49.1:8080"))
         val mobileCfg = HttpProxyProtocol.buildAppleMobileConfig("192.168.49.1", 8080)
         assertTrue(mobileCfg.contains("com.apple.proxy.http.global") && mobileCfg.contains("http://192.168.49.1:8080/proxy.pac"))
 
@@ -258,12 +260,39 @@ class HotspotConfigTest {
         assertTrue(pwd.none { it in "0O1Il" })
         working.copy(password = pwd, stabilityBoost = true).validate()
 
-        val cfg = working.copy(password = pwd, stabilityBoost = false, idleTimeoutMinutes = 30)
+        val cfg = working.copy(password = pwd, stabilityBoost = false, idleTimeoutMinutes = 30, blockAds = true)
         val noPassJson = HotspotSettings.configToJson(cfg, includePassword = false)
         assertFalse(noPassJson.has("password"))
         val restored = HotspotSettings.configFromJson(noPassJson, "fallback88")
         assertEquals("fallback88", restored.password)
         assertEquals(false, restored.stabilityBoost)
         assertEquals(30, restored.idleTimeoutMinutes)
+        assertEquals(true, restored.blockAds)
+    }
+
+    @Test fun adBlockFilterBlocksAdNetworksWithoutFalsePositives() {
+        assertTrue("Expected comprehensive ad blocklist", AdBlockFilter.ruleCount >= 80)
+        for (adHost in listOf(
+            "doubleclick.net",
+            "pagead2.googlesyndication.com",
+            "ADS.TIKTOK.COM.",
+            "sub.telemetry.microsoft.com",
+            "cdn.taboola.com",
+            "ads.reddit.com"
+        )) {
+            assertTrue("Expected $adHost to be blocked", AdBlockFilter.isBlocked(adHost))
+        }
+        for (safeHost in listOf(
+            "google.com",
+            "youtube.com",
+            "discord.com",
+            "github.com",
+            "reddit.com",
+            "notdoubleclick.net",
+            "localhost",
+            ""
+        )) {
+            assertFalse("Did not expect $safeHost to be blocked", AdBlockFilter.isBlocked(safeHost))
+        }
     }
 }

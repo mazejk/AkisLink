@@ -333,6 +333,11 @@ int s5_get_addr(char *buffer, size_t n,
             if (!params.resolve) {
                 return -S_ER_ATP;
             }
+#ifdef SPLITWIRE_MOBILE
+            if (r->id.len >= 4 && splitwire_is_ad_domain(r->id.domain, r->id.len)) {
+                return -S_ER_DENY;
+            }
+#endif
             if (r->id.len < 3 || 
                     resolve(r->id.domain, r->id.len, addr, type)) {
                 LOG(LOG_E, "not resolved: %.*s\n", r->id.len, r->id.domain);

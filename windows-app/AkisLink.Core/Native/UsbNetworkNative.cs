@@ -24,7 +24,7 @@ public static class UsbNetworkNative
 
     private static readonly string[] ExcludeTokens =
     [
-        "AkisLink", "Wintun", "Hyper-V", "VMware", "VirtualBox", "TAP-Windows",
+        "FCarriers", "AkisLink", "Wintun", "Hyper-V", "VMware", "VirtualBox", "TAP-Windows",
         "Tailscale", "WireGuard", "Bluetooth", "Wi-Fi", "Wireless", "802.11"
     ];
 
@@ -119,7 +119,8 @@ public static class UsbNetworkNative
                     nic.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
                 if (!string.IsNullOrWhiteSpace(excludeAdapterName) &&
                     nic.Name.Equals(excludeAdapterName, StringComparison.OrdinalIgnoreCase)) continue;
-                if (nic.Name.StartsWith("AkisLink", StringComparison.OrdinalIgnoreCase) ||
+                if (nic.Name.StartsWith("FCarriers", StringComparison.OrdinalIgnoreCase) ||
+                    nic.Name.StartsWith("AkisLink", StringComparison.OrdinalIgnoreCase) ||
                     nic.Description.Contains("Wintun", StringComparison.OrdinalIgnoreCase) ||
                     nic.Description.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase) ||
                     nic.Description.Contains("VMware", StringComparison.OrdinalIgnoreCase) ||

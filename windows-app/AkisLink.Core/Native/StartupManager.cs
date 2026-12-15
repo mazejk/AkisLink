@@ -5,7 +5,8 @@ namespace AkisLink.Core.Native;
 public static class StartupManager
 {
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string ValueName = "AkisLink";
+    private const string ValueName = "FCarriers";
+    private const string LegacyValueName = "AkisLink";
 
     public static bool IsEnabled(string? expectedExePath = null)
     {
@@ -47,10 +48,12 @@ public static class StartupManager
                 string safeExe = exePath.Trim().Trim('"');
                 if (string.IsNullOrWhiteSpace(safeExe)) return false;
                 key.SetValue(ValueName, $"\"{safeExe}\" --minimized", RegistryValueKind.String);
+                key.DeleteValue(LegacyValueName, throwOnMissingValue: false);
             }
             else
             {
                 key.DeleteValue(ValueName, throwOnMissingValue: false);
+                key.DeleteValue(LegacyValueName, throwOnMissingValue: false);
             }
             return true;
         }

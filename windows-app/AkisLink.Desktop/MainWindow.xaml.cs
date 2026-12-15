@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -85,9 +86,14 @@ public partial class MainWindow : Window
     private bool _autoDetectBusy;
     private int _autoDetectTick;
     private DateTime _lastWifiAutoJoinAttemptUtc = DateTime.MinValue;
+    private DateTime _lastWifiAutoProbeUtc = DateTime.MinValue;
     private DateTime _lastWifiScanUtc = DateTime.MinValue;
     private DateTime _lastWaitWifiJoinUtc = DateTime.MinValue;
     private int _waitWifiJoinBusy;
+    private int _networkChangedForProxy;
+    private int _networkChangedForReadiness = 1;
+    private int _networkChangedForAutoConnect = 1;
+    private bool _networkEventsHooked;
     private bool _suppressImmediateSave;
     private string _latestReleaseUrl = "";
     private string _latestInstallerUrl = "";
@@ -134,7 +140,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            string exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "AkisLink.exe");
+            string exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "FCarriers.exe");
             if (StartupManager.IsEnabled() && !StartupManager.IsEnabled(exePath))
             {
                 // Auto-repair stale Run registry path after moving or upgrading AkisLink.
@@ -176,7 +182,7 @@ public partial class MainWindow : Window
 
         if (!smokeTest)
         {
-            _showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\AkisLinkNativeShowWindow");
+            _showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FCarriersNativeShowWindow");
         }
 
         _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -217,6 +223,16 @@ public partial class MainWindow : Window
         };
         Closing += MainWindow_Closing;
         Closed += MainWindow_Closed;
+        if (!smokeTest)
+        {
+            try
+            {
+                NetworkChange.NetworkAddressChanged += OnWindowsNetworkChanged;
+                NetworkChange.NetworkAvailabilityChanged += OnWindowsNetworkAvailabilityChanged;
+                _networkEventsHooked = true;
+            }
+            catch { }
+        }
 
         RefreshLanguageAndTheme();
         ShowPage(0);
@@ -298,6 +314,7 @@ public partial class MainWindow : Window
             MinimizeToTrayCheck.IsChecked = _settings.MinimizeToTray;
             StartWithWindowsCheck.IsChecked = _settings.StartWithWindows;
             AutoConnectCheck.IsChecked = _settings.AutoConnect;
+            QuickBlockAdsCheck.IsChecked = _settings.BlockAds;
             AutoDisconnectLimitCheck.IsChecked = _settings.AutoDisconnectOnLimit;
         }
         finally
@@ -601,7 +618,7 @@ public partial class MainWindow : Window
             "Default • mobile forwarding, DPI bypass off.\nDefault + DPI Bypass • adds the tested OOB method for restricted platforms.\nSmart Auto-Bypass • connects directly first and enables OOB only when blocked.\nCustom • tune methods or run the carrier strategy tester on your phone.",
             "Varsayılan • mobil iletim, DPI engel aşma kapalı.\nVarsayılan + DPI engel aşma • kısıtlı platformlar için test edilmiş OOB yöntemini ekler.\nAkıllı Otomatik Engel Aşma • önce doğrudan bağlanır, yalnızca engelde OOB açar.\nÖzel • telefonda yöntemleri ayarlayın veya operatör testini çalıştırın.");
         TrayNote.Text = simple
-            ? T("Closing hides AkisLink in the taskbar tray.", "Kapatınca AkisLink sağ alt tepsiye gizlenir.")
+            ? T("Closing hides FCarriers in the taskbar tray.", "Kapatınca FCarriers sağ alt tepsiye gizlenir.")
             : T("Closing hides the app in the tray. Disconnect stops routing.", "Kapatmak uygulamayı sistem tepsisine gizler. Bağlantıyı kes, yönlendirmeyi durdurur.");
 
         SettingsHeadline.Text = simple ? T("Settings", "Ayarlar") : T("Make it yours", "Size göre ayarlayın");
@@ -625,6 +642,7 @@ public partial class MainWindow : Window
         MinimizeToTrayCheck.Content = T("Close to tray", "Kapatınca sistem tepsisine gizle");
         StartWithWindowsCheck.Content = T("Start minimized with Windows", "Windows ile birlikte tepside başlat");
         AutoConnectCheck.Content = T("Auto-join phone Wi-Fi & connect when phone is detected", "Telefon algılandığında Wi-Fi'a otomatik katıl ve bağlan");
+        QuickBlockAdsCheck.Content = T("Ad & tracker blocker • blocks ads, popups & telemetry (AdGuard DNS + 100+ ad filter)", "Reklam ve izleyici engelleyici • reklamları, açılır pencereleri ve telemetriyi engeller (AdGuard DNS + 100+ filtre)");
 
         ServiceTitle.Text = simple
             ? T("One-Click Connect (No Admin Popups)", "Tek Tık Bağlantı (Yönetici Onayı Olmadan)")
@@ -680,15 +698,15 @@ public partial class MainWindow : Window
 
         GuideHeadline.Text = T("A few steps to get online", "Bağlanmak için birkaç adım");
         GuideSteps.Text = T(
-            "1. Enable mobile data on your phone and open AkisLink.\n2. Choose Wi-Fi Hotspot (wireless) or USB Cable (charges while sharing) and start sharing.\n3. For Wi-Fi, click Join Wi-Fi… once to save the phone password — after that, Connect joins Wi-Fi automatically. For USB, plug in your cable.\n4. Click Connect in AkisLink on Windows.\n5. Click Check internet, then open your apps.",
-            "1. Telefonunuzda mobil veriyi açın ve AkisLink uygulamasını başlatın.\n2. Wi-Fi Erişim Noktası (kablosuz) veya USB Kablo (şarj ederken paylaşım) seçip paylaşımı başlatın.\n3. Wi-Fi için parolayı kaydetmek üzere bir kez Wi-Fi'a katıl…'a tıklayın — sonrasında Bağlan Wi-Fi ağına otomatik katılır. USB için kabloyu takın.\n4. Windows'ta AkisLink içinde Bağlan'a tıklayın.\n5. İnterneti kontrol et'e tıklayıp uygulamalarınızı kullanın.");
-        GuideCardTitle.Text = T("What AkisLink does", "AkisLink ne yapar");
+            "1. Enable mobile data on your phone and open FCarriers.\n2. Choose Wi-Fi Hotspot (wireless) or USB Cable (charges while sharing) and start sharing.\n3. For Wi-Fi, click Join Wi-Fi… once to save the phone password — after that, Connect joins Wi-Fi automatically. For USB, plug in your cable.\n4. Click Connect in FCarriers on Windows.\n5. Click Check internet, then open your apps.",
+            "1. Telefonunuzda mobil veriyi açın ve FCarriers uygulamasını başlatın.\n2. Wi-Fi Erişim Noktası (kablosuz) veya USB Kablo (şarj ederken paylaşım) seçip paylaşımı başlatın.\n3. Wi-Fi için parolayı kaydetmek üzere bir kez Wi-Fi'a katıl…'a tıklayın — sonrasında Bağlan Wi-Fi ağına otomatik katılır. USB için kabloyu takın.\n4. Windows'ta FCarriers içinde Bağlan'a tıklayın.\n5. İnterneti kontrol et'e tıklayıp uygulamalarınızı kullanın.");
+        GuideCardTitle.Text = T("What FCarriers does", "FCarriers ne yapar");
         GuideCardBody.Text = T(
-            "Windows creates a temporary network adapter. Your phone forwards TCP and UDP directly through mobile data with no remote VPN server. Optional DPI bypass runs on the phone; Data Saver pauses Windows Update & OneDrive while connected.",
-            "Windows geçici bir ağ bağdaştırıcısı oluşturur. Telefon, uzak VPN sunucusu olmadan TCP ve UDP'yi doğrudan mobil veriden iletir. İsteğe bağlı DPI engel aşma telefonda çalışır; Veri tasarrufu bağlıyken Windows Update ve OneDrive'ı duraklatır.");
+            "Windows creates a temporary network adapter. Your phone forwards TCP and UDP directly through mobile data with no remote VPN server. Optional DPI bypass and Ad Blocker run locally; Data Saver pauses Windows Update & OneDrive while connected.",
+            "Windows geçici bir ağ bağdaştırıcısı oluşturur. Telefon, uzak VPN sunucusu olmadan TCP ve UDP'yi doğrudan mobil veriden iletir. İsteğe bağlı DPI engel aşma ve Reklam Engelleyici yerel olarak çalışır; Veri tasarrufu bağlıyken Windows Update ve OneDrive'ı duraklatır.");
         CampusNote.Text = T(
-            "Before joining GSBWIFI or eduroam, disconnect AkisLink (Wi-Fi mode also stops automatically if your PC switches to another Wi-Fi network).",
-            "GSBWIFI veya eduroam'a katılmadan önce AkisLink bağlantısını kesin (PC başka bir Wi-Fi ağına geçerse Wi-Fi modu otomatik durur).");
+            "Before joining GSBWIFI or eduroam, disconnect FCarriers (Wi-Fi mode also stops automatically if your PC switches to another Wi-Fi network).",
+            "GSBWIFI veya eduroam'a katılmadan önce FCarriers bağlantısını kesin (PC başka bir Wi-Fi ağına geçerse Wi-Fi modu otomatik durur).");
         PreviewNote.Text = T(
             "Tip: Installing the optional Background Service in Settings removes the Windows administrator prompt on every Connect.",
             "İpucu: Ayarlar'dan isteğe bağlı Arka Plan Hizmetini kurmak her Bağlan tıklamasında çıkan Windows yönetici isteğini kaldırır.");
@@ -709,7 +727,7 @@ public partial class MainWindow : Window
             _trayPopup.StatusText.Text = string.IsNullOrEmpty(_lastTraySummary)
             ? (_active ? T("Routing ready", "Yönlendirme hazır") : _pending ? T("Connecting…", "Bağlanıyor…") : T("Disconnected", "Bağlantı kesildi"))
             : _lastTraySummary;
-        _trayPopup.OpenButton.Content = T("Open AkisLink", "AkisLink'i aç");
+        _trayPopup.OpenButton.Content = T("Open FCarriers", "FCarriers'i aç");
             _trayPopup.QuitButton.Content = T("Quit and stop routing", "Çık ve yönlendirmeyi durdur");
         }
 
@@ -726,6 +744,7 @@ public partial class MainWindow : Window
     private void ShowPage(int index)
     {
         _pageIndex = index;
+        if (index == 0) Interlocked.Exchange(ref _networkChangedForReadiness, 1);
         PageConnection.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
         PageSettings.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
         PageGuide.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
@@ -1081,49 +1100,76 @@ public partial class MainWindow : Window
                     return;
                 }
 
-                var (isConnected, isVisible, anyOtherConnected, anyConnecting, hasSavedProfile) = await Task.Run(() =>
+                // Minimize Windows 11 24H2 Location triggers:
+                // 1) If Wi-Fi is currently up (e.g. home/campus Wi-Fi or already connected to phone),
+                //    only query wlanapi when Windows reports an actual NetworkChange event.
+                // 2) When Wi-Fi is idle/disconnected, throttle availability checks to every 15s (scan every 30s).
+                bool anyWifiUp = WlanNative.HasAnyWifiAdapterUpNoLocation();
+                DateTime now = DateTime.UtcNow;
+                if (anyWifiUp)
                 {
-                    var ifaces = WlanNative.GetWifiInterfaces();
-                    bool onTarget = ifaces.Any(w => w.IsConnected && string.Equals(w.Ssid, targetSsid, StringComparison.Ordinal));
-                    if (onTarget) return (true, true, false, false, true);
-
-                    bool otherConn = ifaces.Any(w => w.IsConnected);
-                    bool connecting = ifaces.Any(w => w.IsConnecting);
-                    var avail = WlanNative.GetAvailableNetworks(ifaceAlias);
-                    var match = avail.FirstOrDefault(n => string.Equals(n.Ssid, targetSsid, StringComparison.Ordinal));
-                    bool visible = match != null;
-                    bool saved = visible && (match!.HasProfile || WlanNative.HasSavedProfile(targetSsid, ifaceAlias));
-                    return (false, visible, otherConn, connecting, saved);
-                });
-
-                if (isConnected)
-                {
-                    detected = true;
+                    if (Interlocked.Exchange(ref _networkChangedForAutoConnect, 0) == 0)
+                    {
+                        return;
+                    }
+                    bool onTarget = await Task.Run(() =>
+                        WlanNative.GetWifiInterfaces().Any(w => w.IsConnected && string.Equals(w.Ssid, targetSsid, StringComparison.Ordinal)));
+                    if (onTarget)
+                    {
+                        detected = true;
+                    }
+                    else
+                    {
+                        _manualDisconnectLatch = false;
+                        return;
+                    }
                 }
                 else
                 {
-                    DateTime now = DateTime.UtcNow;
-                    if (!isVisible)
+                    if ((now - _lastWifiAutoProbeUtc).TotalSeconds < 15) return;
+                    _lastWifiAutoProbeUtc = now;
+
+                    var (isConnected, isVisible, anyOtherConnected, anyConnecting, hasSavedProfile) = await Task.Run(() =>
                     {
-                        _manualDisconnectLatch = false;
-                        if (!anyOtherConnected && !anyConnecting && (now - _lastWifiScanUtc).TotalSeconds >= 18)
+                        var ifaces = WlanNative.GetWifiInterfaces();
+                        bool onTarget = ifaces.Any(w => w.IsConnected && string.Equals(w.Ssid, targetSsid, StringComparison.Ordinal));
+                        if (onTarget) return (true, true, false, false, true);
+
+                        bool otherConn = ifaces.Any(w => w.IsConnected);
+                        bool connecting = ifaces.Any(w => w.IsConnecting);
+                        var avail = WlanNative.GetAvailableNetworks(ifaceAlias);
+                        var match = avail.FirstOrDefault(n => string.Equals(n.Ssid, targetSsid, StringComparison.Ordinal));
+                        bool visible = match != null;
+                        bool saved = visible && (match!.HasProfile || WlanNative.HasSavedProfile(targetSsid, ifaceAlias));
+                        return (false, visible, otherConn, connecting, saved);
+                    });
+
+                    if (isConnected)
+                    {
+                        detected = true;
+                    }
+                    else
+                    {
+                        if (!isVisible)
                         {
-                            _lastWifiScanUtc = now;
-                            _ = Task.Run(() => WlanNative.RequestWifiScan(ifaceAlias));
+                            _manualDisconnectLatch = false;
+                            if (!anyOtherConnected && !anyConnecting && (now - _lastWifiScanUtc).TotalSeconds >= 30)
+                            {
+                                _lastWifiScanUtc = now;
+                                _ = Task.Run(() => WlanNative.RequestWifiScan(ifaceAlias));
+                            }
+                            return;
+                        }
+
+                        if (!_manualDisconnectLatch && !_active && !_pending
+                            && !anyOtherConnected && !anyConnecting && hasSavedProfile
+                            && (now - _lastWifiAutoJoinAttemptUtc).TotalSeconds >= 15)
+                        {
+                            _lastWifiAutoJoinAttemptUtc = now;
+                            await Task.Run(() => WlanNative.ConnectToSavedProfile(targetSsid, ifaceAlias, skipIfConnecting: true));
                         }
                         return;
                     }
-
-                    // Phone hotspot is visible in range: auto-join only when Windows Wi-Fi is idle
-                    // so we never hijack an active home/campus Wi-Fi connection without user action.
-                    if (!_manualDisconnectLatch && !_active && !_pending
-                        && !anyOtherConnected && !anyConnecting && hasSavedProfile
-                        && (now - _lastWifiAutoJoinAttemptUtc).TotalSeconds >= 10)
-                    {
-                        _lastWifiAutoJoinAttemptUtc = now;
-                        await Task.Run(() => WlanNative.ConnectToSavedProfile(targetSsid, ifaceAlias, skipIfConnecting: true));
-                    }
-                    return;
                 }
             }
 
@@ -1167,7 +1213,7 @@ public partial class MainWindow : Window
 
     private bool IsPortableWorkerAlive(SessionStatus status)
     {
-        if (status.WorkerPid > 0 && ProcessNative.IsProcessAlive(status.WorkerPid, "AkisLink.Service")) return true;
+        if (status.WorkerPid > 0 && ProcessNative.IsProcessAlive(status.WorkerPid, "FCarriers.Service")) return true;
         try { if (_portableWorker != null && !_portableWorker.HasExited) return true; } catch { }
         return false;
     }
@@ -1225,17 +1271,20 @@ public partial class MainWindow : Window
         AdvancedSection.Visibility = simple ? Visibility.Collapsed : Visibility.Visible;
         if (simple) AdvancedToggle.IsChecked = false;
 
-        RoutingBadgeText.Visibility = isProxyMode ? Visibility.Visible : Visibility.Collapsed;
-        RoutingBadgeText.Text = simple
-            ? T("Browser Proxy Mode (No Admin needed)", "Tarayıcı Proxy Modu (Yönetici gerekmez)")
-            : T("System Proxy Mode (No Admin needed) • Routes browsers & proxy-aware apps via phone :8080",
-                "Sistem Proxy Modu (Yönetici gerekmez) • Tarayıcıları ve proxy destekli uygulamaları telefon :8080 üzerinden yönlendirir");
+        RoutingBadgeText.Visibility = (isProxyMode || _settings.BlockAds) ? Visibility.Visible : Visibility.Collapsed;
+        string adBadge = _settings.BlockAds ? T(" • Ad Blocker ON", " • Reklam Engelleyici AÇIK") : "";
+        RoutingBadgeText.Text = isProxyMode
+            ? (simple
+                ? T("Browser Proxy Mode (No Admin needed)", "Tarayıcı Proxy Modu (Yönetici gerekmez)") + adBadge
+                : T("System Proxy Mode (No Admin needed) • Routes browsers & proxy-aware apps via phone :8080",
+                    "Sistem Proxy Modu (Yönetici gerekmez) • Tarayıcıları ve proxy destekli uygulamaları telefon :8080 üzerinden yönlendirir") + adBadge)
+            : T("Ad & tracker blocker enabled (AdGuard DNS + built-in ad filter)", "Reklam ve izleyici engelleyici etkin (AdGuard DNS + yerleşik filtre)");
         WifiFieldsPanel.Visibility = isAnyUsb ? Visibility.Collapsed : Visibility.Visible;
         UsbNoticeText.Visibility = isAnyUsb ? Visibility.Visible : Visibility.Collapsed;
         UsbNoticeText.Text = isUsbRndis
             ? (simple
-                ? T("Plug in USB, turn on USB Tethering on your phone, start USB Cable in AkisLink on the phone, then click Connect.",
-                    "USB kablosunu takın, telefonda USB İnternet Paylaşımı'nı ve AkisLink'te USB Kablo'yu açıp Bağlan'a tıklayın.")
+                ? T("Plug in USB, turn on USB Tethering on your phone, start USB Cable in FCarriers on the phone, then click Connect.",
+                    "USB kablosunu takın, telefonda USB İnternet Paylaşımı'nı ve FCarriers'te USB Kablo'yu açıp Bağlan'a tıklayın.")
                 : T("USB Direct (No ADB): fastest cable mode — turn on Android USB Tethering, tap Start in USB Direct on your phone, and click Connect (zero USB debugging or adb needed).",
                     "USB Doğrudan (ADB'siz): en hızlı kablo modu — Android USB İnternet Paylaşımı'nı açın, telefonda USB Doğrudan'ı başlatın ve Bağlan'a tıklayın (USB hata ayıklama veya adb gerekmez)."))
             : T("USB Cable (ADB) shares full browsing, voice, and gaming over a phone cable while charging (requires USB debugging and adb).",
@@ -1294,7 +1343,7 @@ public partial class MainWindow : Window
                     ? T("Turn on USB Tethering on your phone, start sharing there, and click Connect.", "Telefonda USB İnternet Paylaşımı'nı ve paylaşımı açıp Bağlan'a tıklayın.")
                     : isUsbAdb
                         ? T("Start USB ADB on your phone, plug in the cable, and click Connect.", "Telefonda USB ADB'yi başlatın, kabloyu takıp Bağlan'a tıklayın.")
-                        : T("Start sharing on your phone and click Connect — AkisLink joins saved phone Wi-Fi automatically.", "Telefonda paylaşımı başlatın ve Bağlan'a tıklayın — AkisLink kayıtlı telefon Wi-Fi ağına otomatik katılır.");
+                        : T("Start sharing on your phone and click Connect — FCarriers joins saved phone Wi-Fi automatically.", "Telefonda paylaşımı başlatın ve Bağlan'a tıklayın — FCarriers kayıtlı telefon Wi-Fi ağına otomatik katılır.");
         }
 
         string actionLabel = _active
@@ -1378,7 +1427,7 @@ public partial class MainWindow : Window
                 : T("Run Network Doctor while connected to verify HTTPS latency, jitter, and UDP voice/gaming reachability.", "HTTPS gecikmesi, jitter ve UDP ses/oyun erişimini doğrulamak için bağlıyken Ağ Doktoru'nu çalıştırın.")
         };
 
-        string diag = $"AkisLink v{_versionString} by mazejk (Native C# WPF)\r\n" +
+        string diag = $"FCarriers v{_versionString} by mazejk (Native C# WPF)\r\n" +
                       T("Mode: ", "Mod: ") + $"{_settings.ConnectionMode} ({_settings.RoutingMode}, stack={_settings.TunStack}, split={_settings.SplitTunnelMode})\r\n" +
                       T("Background service: ", "Arka plan hizmeti: ") + (_serviceAvailable ? "Running" : "Portable UAC") + "\r\n" +
                       T("Engine running: ", "Motor çalışıyor: ") + _active + "\r\n" +
@@ -1420,7 +1469,7 @@ public partial class MainWindow : Window
         {
             _trayPopup.StatusText.Text = _lastTraySummary;
         }
-        string fullTray = $"AkisLink - {trayLabel}";
+        string fullTray = $"FCarriers - {trayLabel}";
         _trayIcon.Text = fullTray.Length > 63 ? fullTray[..63] : fullTray;
     }
 
@@ -1462,10 +1511,22 @@ public partial class MainWindow : Window
 
     private void RefreshLinkReadinessAsync()
     {
-        _linkProbeTick++;
-        if (_linkProbeBusy || (_linkProbeTick > 1 && _linkProbeTick % 3 != 0)) return;
-        _linkProbeBusy = true;
+        // Never poll hardware or WLAN APIs while hidden/minimized in tray or viewing another page
+        // (eliminates continuous Windows 11 24H2 taskbar Location icon activity).
+        if (!IsVisible || WindowState == WindowState.Minimized || _pageIndex != 0) return;
+
         string mode = _settings.ConnectionMode;
+        if (mode == "wifi")
+        {
+            // Event-driven for Wi-Fi: only probe once on window open/restore/network change, never on a 3s loop.
+            if (_linkProbeBusy || Interlocked.Exchange(ref _networkChangedForReadiness, 0) == 0) return;
+        }
+        else
+        {
+            _linkProbeTick++;
+            if (_linkProbeBusy || (_linkProbeTick > 1 && _linkProbeTick % 3 != 0)) return;
+        }
+        _linkProbeBusy = true;
         string targetSsid = _settings.Ssid;
         string ifaceAlias = _settings.InterfaceAlias;
         string adbPref = _settings.AdbPath;
@@ -1502,64 +1563,37 @@ public partial class MainWindow : Window
                 }
                 else
                 {
-                    var ifaces = WlanNative.GetWifiInterfaces();
-                    var exact = !string.IsNullOrWhiteSpace(targetSsid)
-                        ? ifaces.FirstOrDefault(w => w.IsConnected && string.Equals(w.Ssid, targetSsid, StringComparison.Ordinal))
-                        : null;
-                    if (exact != null)
+                    // Avoid calling WlanGetAvailableNetworkList automatically (triggers Windows Location icon).
+                    // Only check the currently connected SSID when a Wi-Fi adapter is up; Detect Wi-Fi / Connect scan on demand.
+                    if (WlanNative.HasAnyWifiAdapterUpNoLocation())
                     {
-                        en = $"✓ Connected to phone Wi-Fi ({exact.Ssid}) — ready to Connect";
-                        tr = $"✓ Telefon Wi-Fi ağına bağlı ({exact.Ssid}) — Bağlanmaya hazır";
-                        ready = true;
-                    }
-                    else
-                    {
-                        var avail = WlanNative.GetAvailableNetworks(ifaceAlias);
-                        var visibleTarget = !string.IsNullOrWhiteSpace(targetSsid)
-                            ? avail.FirstOrDefault(n => string.Equals(n.Ssid, targetSsid, StringComparison.Ordinal))
+                        var ifaces = WlanNative.GetWifiInterfaces();
+                        var exact = !string.IsNullOrWhiteSpace(targetSsid)
+                            ? ifaces.FirstOrDefault(w => w.IsConnected && string.Equals(w.Ssid, targetSsid, StringComparison.Ordinal))
                             : null;
-                        if (visibleTarget != null)
+                        if (exact != null)
                         {
-                            bool hasSaved = visibleTarget.HasProfile || WlanNative.HasSavedProfile(targetSsid, ifaceAlias);
-                            if (hasSaved)
-                            {
-                                en = $"✓ Phone Wi-Fi in range ({visibleTarget.Ssid}) — click Connect to auto-join";
-                                tr = $"✓ Telefon Wi-Fi kapsama alanında ({visibleTarget.Ssid}) — otomatik katılmak için Bağlan'a tıklayın";
-                                ready = true;
-                            }
-                            else
-                            {
-                                en = $"Phone Wi-Fi in range ({visibleTarget.Ssid}) — click Join Wi-Fi… once to save password";
-                                tr = $"Telefon Wi-Fi kapsama alanında ({visibleTarget.Ssid}) — parolayı kaydetmek için bir kez Wi-Fi'a katıl…'a tıklayın";
-                            }
+                            en = $"✓ Connected to phone Wi-Fi ({exact.Ssid}) — ready to Connect";
+                            tr = $"✓ Telefon Wi-Fi ağına bağlı ({exact.Ssid}) — Bağlanmaya hazır";
+                            ready = true;
                         }
                         else
                         {
-                            var otherAkis = ifaces.FirstOrDefault(w =>
-                                w.IsConnected && (w.Ssid.StartsWith("DIRECT-AL-", StringComparison.Ordinal) || w.Ssid.StartsWith("DIRECT-SW-", StringComparison.Ordinal)));
-                            var nearbyAkis = otherAkis == null
-                                ? avail
-                                    .Where(n => n.Ssid.StartsWith("DIRECT-AL-", StringComparison.Ordinal) || n.Ssid.StartsWith("DIRECT-SW-", StringComparison.Ordinal))
-                                    .OrderByDescending(n => n.HasProfile)
-                                    .ThenByDescending(n => n.SignalQuality)
-                                    .FirstOrDefault()
-                                : null;
-                            if (otherAkis != null)
+                            var otherHotspot = ifaces.FirstOrDefault(w =>
+                                w.IsConnected && (w.Ssid.StartsWith("DIRECT-FC-", StringComparison.Ordinal)
+                                                  || w.Ssid.StartsWith("DIRECT-AL-", StringComparison.Ordinal)
+                                                  || w.Ssid.StartsWith("DIRECT-SW-", StringComparison.Ordinal)));
+                            if (otherHotspot != null)
                             {
-                                en = $"Phone hotspot detected ({otherAkis.Ssid}) — click Detect Wi-Fi to use it";
-                                tr = $"Telefon erişim noktası algılandı ({otherAkis.Ssid}) — kullanmak için Wi-Fi algıla'ya tıklayın";
-                            }
-                            else if (nearbyAkis != null)
-                            {
-                                en = $"Phone hotspot in range ({nearbyAkis.Ssid}) — click Detect Wi-Fi to use it";
-                                tr = $"Yakında telefon erişim noktası ({nearbyAkis.Ssid}) — kullanmak için Wi-Fi algıla'ya tıklayın";
-                            }
-                            else if (UsbNetworkNative.FindActiveUsbRndisAdapter() != null)
-                            {
-                                en = "USB Tethering cable detected — switch to USB Cable for max speed";
-                                tr = "USB İnternet Paylaşımı kablosu algılandı — en yüksek hız için USB Kablo'ya geçebilirsiniz";
+                                en = $"Phone hotspot detected ({otherHotspot.Ssid}) — click Detect Wi-Fi to use it";
+                                tr = $"Telefon erişim noktası algılandı ({otherHotspot.Ssid}) — kullanmak için Wi-Fi algıla'ya tıklayın";
                             }
                         }
+                    }
+                    if (string.IsNullOrEmpty(en) && UsbNetworkNative.FindActiveUsbRndisAdapter() != null)
+                    {
+                        en = "USB Tethering cable detected — switch to USB Cable for max speed";
+                        tr = "USB İnternet Paylaşımı kablosu algılandı — en yüksek hız için USB Kablo'ya geçebilirsiniz";
                     }
                 }
             }
@@ -1703,8 +1737,8 @@ public partial class MainWindow : Window
                 if (skipInitialWifiJoin)
                 {
                     ValidationText.Text = T(
-                        $"Saved & joining {wifiSsid} — connecting AkisLink…",
-                        $"{wifiSsid} kaydedildi ve katılınıyor — AkisLink bağlanıyor…");
+                        $"Saved & joining {wifiSsid} — connecting FCarriers…",
+                        $"{wifiSsid} kaydedildi ve katılınıyor — FCarriers bağlanıyor…");
                 }
                 else
                 {
@@ -1757,12 +1791,12 @@ public partial class MainWindow : Window
                 _serviceAvailable = false;
             }
 
-            // Portable UAC fallback: spawn AkisLink.Service.exe --worker <settingsPath> elevated
-            string serviceExe = Path.Combine(AppContext.BaseDirectory, "AkisLink.Service.exe");
+            // Portable UAC fallback: spawn FCarriers.Service.exe --worker <settingsPath> elevated
+            string serviceExe = Path.Combine(AppContext.BaseDirectory, "FCarriers.Service.exe");
             if (!File.Exists(serviceExe))
             {
                 _lastError = "START_DENIED";
-                ValidationText.Text = T("AkisLink.Service.exe was not found next to AkisLink.exe.", "AkisLink.exe yanında AkisLink.Service.exe bulunamadı.");
+                ValidationText.Text = T("FCarriers.Service.exe was not found next to FCarriers.exe.", "FCarriers.exe yanında FCarriers.Service.exe bulunamadı.");
                 return false;
             }
             try
@@ -2020,21 +2054,31 @@ public partial class MainWindow : Window
         }
         else
         {
-            var ifaces = WlanNative.GetWifiInterfaces();
-            var match = _proxyModeAdapterGuid != Guid.Empty
-                ? ifaces.FirstOrDefault(w => w.InterfaceGuid == _proxyModeAdapterGuid)
-                : ifaces.FirstOrDefault(w => w.IsConnected);
-            if (match is { IsConnected: true } && !string.Equals(match.Ssid, _proxySessionSsid, StringComparison.Ordinal))
-            {
-                await StopProxyModeAsync();
-                return;
-            }
-            if (match is not { IsConnected: true })
+            if (!WlanNative.IsWifiAdapterUpNoLocation(_proxyModeAdapterGuid))
             {
                 _proxyDisconnectStreak++;
                 if (_proxyDisconnectStreak >= 3) await StopProxyModeAsync();
+                return;
             }
-            else _proxyDisconnectStreak = 0;
+            if (Interlocked.Exchange(ref _networkChangedForProxy, 0) != 0)
+            {
+                var ifaces = WlanNative.GetWifiInterfaces();
+                var match = _proxyModeAdapterGuid != Guid.Empty
+                    ? ifaces.FirstOrDefault(w => w.InterfaceGuid == _proxyModeAdapterGuid)
+                    : ifaces.FirstOrDefault(w => w.IsConnected);
+                if (match is { IsConnected: true } && !string.Equals(match.Ssid, _proxySessionSsid, StringComparison.Ordinal))
+                {
+                    await StopProxyModeAsync();
+                    return;
+                }
+                if (match is not { IsConnected: true })
+                {
+                    _proxyDisconnectStreak++;
+                    if (_proxyDisconnectStreak >= 3) await StopProxyModeAsync();
+                    return;
+                }
+            }
+            _proxyDisconnectStreak = 0;
         }
     }
 
@@ -2118,10 +2162,10 @@ public partial class MainWindow : Window
     private async Task RunServiceInstallerAsync(string flag)
     {
         if (_serviceOpInFlight) return;
-        string serviceExe = Path.Combine(AppContext.BaseDirectory, "AkisLink.Service.exe");
+        string serviceExe = Path.Combine(AppContext.BaseDirectory, "FCarriers.Service.exe");
         if (!File.Exists(serviceExe))
         {
-            ValidationText.Text = T("AkisLink.Service.exe not found.", "AkisLink.Service.exe bulunamadı.");
+            ValidationText.Text = T("FCarriers.Service.exe not found.", "FCarriers.Service.exe bulunamadı.");
             return;
         }
         _serviceOpInFlight = true;
@@ -2175,7 +2219,7 @@ public partial class MainWindow : Window
         _trayPopup.StatusText.Text = string.IsNullOrEmpty(_lastTraySummary)
             ? (_active ? T("Routing ready", "Yönlendirme hazır") : _pending ? T("Connecting…", "Bağlanıyor…") : T("Disconnected", "Bağlantı kesildi"))
             : _lastTraySummary;
-        _trayPopup.OpenButton.Content = T("Open AkisLink", "AkisLink'i aç");
+        _trayPopup.OpenButton.Content = T("Open FCarriers", "FCarriers'i aç");
         _trayPopup.QuitButton.Content = T("Quit and stop routing", "Çık ve yönlendirmeyi durdur");
         _trayPopup.ActionButton.Content = _active
             ? T("Disconnect", "Bağlantıyı kes")
@@ -2185,12 +2229,27 @@ public partial class MainWindow : Window
         _trayPopup.ActionButton.IsEnabled = !_connectionOpInFlight;
     }
 
+    private void OnWindowsNetworkChanged(object? sender, EventArgs e)
+    {
+        Interlocked.Exchange(ref _networkChangedForProxy, 1);
+        Interlocked.Exchange(ref _networkChangedForReadiness, 1);
+        Interlocked.Exchange(ref _networkChangedForAutoConnect, 1);
+    }
+
+    private void OnWindowsNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e)
+    {
+        Interlocked.Exchange(ref _networkChangedForProxy, 1);
+        Interlocked.Exchange(ref _networkChangedForReadiness, 1);
+        Interlocked.Exchange(ref _networkChangedForAutoConnect, 1);
+    }
+
     private void RestoreWindow()
     {
         _trayPopup?.Hide();
         Show();
         WindowState = WindowState.Normal;
         Activate();
+        Interlocked.Exchange(ref _networkChangedForReadiness, 1);
     }
 
     private void ShowTrayPopup()
@@ -2316,8 +2375,8 @@ public partial class MainWindow : Window
         {
             confirm = System.Windows.MessageBox.Show(
                 this,
-                T("This will reset ALL AkisLink settings to factory defaults, delete saved profiles and local session history, and disconnect any active session.\n\nAre you sure?",
-                  "Bu işlem TÜM AkisLink ayarlarını fabrika varsayılanlarına döndürecek, kayıtlı profilleri ve oturum geçmişini silecek ve etkin bağlantıyı kesecektir.\n\nEmin misiniz?"),
+                T("This will reset ALL FCarriers settings to factory defaults, delete saved profiles and local session history, and disconnect any active session.\n\nAre you sure?",
+                  "Bu işlem TÜM FCarriers ayarlarını fabrika varsayılanlarına döndürecek, kayıtlı profilleri ve oturum geçmişini silecek ve etkin bağlantıyı kesecektir.\n\nEmin misiniz?"),
                 T("Confirm full reset", "Tam sıfırlamayı onayla"),
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
@@ -2460,9 +2519,9 @@ public partial class MainWindow : Window
     {
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
-            Title = T("Export AkisLink settings", "AkisLink ayarlarını dışa aktar"),
-            Filter = "AkisLink JSON (*.json)|*.json",
-            FileName = $"akislink-settings-{DateTime.Now:yyyyMMdd}.json"
+            Title = T("Export FCarriers settings", "FCarriers ayarlarını dışa aktar"),
+            Filter = "FCarriers JSON (*.json)|*.json",
+            FileName = $"fcarriers-settings-{DateTime.Now:yyyyMMdd}.json"
         };
         bool? picked;
         _modalDialogOpen = true;
@@ -2485,8 +2544,8 @@ public partial class MainWindow : Window
         if (_active || _pending || _connectionOpInFlight) return;
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = T("Import AkisLink settings", "AkisLink ayarlarını içe aktar"),
-            Filter = "AkisLink JSON (*.json)|*.json"
+            Title = T("Import FCarriers settings", "FCarriers ayarlarını içe aktar"),
+            Filter = "FCarriers JSON (*.json)|*.json"
         };
         bool? picked;
         _modalDialogOpen = true;
@@ -2513,10 +2572,10 @@ public partial class MainWindow : Window
         }
         catch
         {
-            ValidationText.Text = T("Could not import this file. Choose a valid AkisLink JSON export.", "Bu dosya içe aktarılamadı. Geçerli bir AkisLink JSON dosyası seçin.");
+            ValidationText.Text = T("Could not import this file. Choose a valid FCarriers JSON export.", "Bu dosya içe aktarılamadı. Geçerli bir FCarriers JSON dosyası seçin.");
         }
     }
-    private void WifiModeBtn_Click(object sender, RoutedEventArgs e) { _settings.ConnectionMode = "wifi"; _manualDisconnectLatch = false; _lastError = ""; ValidationText.Text = ""; SaveCurrentSettings(); UpdateUiState(); }
+    private void WifiModeBtn_Click(object sender, RoutedEventArgs e) { _settings.ConnectionMode = "wifi"; _manualDisconnectLatch = false; _lastError = ""; ValidationText.Text = ""; Interlocked.Exchange(ref _networkChangedForReadiness, 1); SaveCurrentSettings(); UpdateUiState(); }
     private void UsbRndisModeBtn_Click(object sender, RoutedEventArgs e) { _settings.ConnectionMode = "usb_rndis"; _manualDisconnectLatch = false; _lastError = ""; ValidationText.Text = ""; SaveCurrentSettings(); UpdateUiState(); }
     private void UsbModeBtn_Click(object sender, RoutedEventArgs e) { _settings.ConnectionMode = "usb"; _manualDisconnectLatch = false; _lastError = ""; ValidationText.Text = ""; SaveCurrentSettings(); UpdateUiState(); }
     private void GamingPresetBtn_Click(object sender, RoutedEventArgs e)
@@ -2546,7 +2605,7 @@ public partial class MainWindow : Window
         bool want = StartWithWindowsCheck.IsChecked == true;
         if (!_smokeTest)
         {
-            string exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "AkisLink.exe");
+            string exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "FCarriers.exe");
             bool ok = StartupManager.SetEnabled(want, exePath);
             if (!ok)
             {
@@ -2566,7 +2625,25 @@ public partial class MainWindow : Window
         if (_suppressImmediateSave) return;
         _settings.AutoConnect = AutoConnectCheck.IsChecked == true;
         _manualDisconnectLatch = false;
+        Interlocked.Exchange(ref _networkChangedForAutoConnect, 1);
         SaveCurrentSettings();
+    }
+    private void QuickBlockAdsCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressImmediateSave) return;
+        bool want = QuickBlockAdsCheck.IsChecked == true;
+        _settings.BlockAds = want;
+        _suppressImmediateSave = true;
+        try { BlockAdsCheck.IsChecked = want; }
+        finally { _suppressImmediateSave = false; }
+        SaveCurrentSettings();
+        UpdateUiState();
+        if (_active)
+        {
+            ValidationText.Text = want
+                ? T("Ad Blocker enabled. Click Apply & Reconnect now to activate on this session.", "Reklam Engelleyici açıldı. Bu oturumda etkinleştirmek için Şimdi uygula ve yeniden bağlan'a tıklayın.")
+                : T("Ad Blocker disabled. Click Apply & Reconnect now to apply.", "Reklam Engelleyici kapatıldı. Uygulamak için Şimdi uygula ve yeniden bağlan'a tıklayın.");
+        }
     }
     private void RoutingModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -2832,8 +2909,12 @@ public partial class MainWindow : Window
 
     private void DetectWifiBtn_Click(object sender, RoutedEventArgs e)
     {
-        var found = WlanNative.GetWifiInterfaces().FirstOrDefault(w =>
-            w.IsConnected && (w.Ssid.StartsWith("DIRECT-AL-", StringComparison.Ordinal) || w.Ssid.StartsWith("DIRECT-SW-", StringComparison.Ordinal)));
+        static bool IsAppHotspot(string s) =>
+            s.StartsWith("DIRECT-FC-", StringComparison.Ordinal)
+            || s.StartsWith("DIRECT-AL-", StringComparison.Ordinal)
+            || s.StartsWith("DIRECT-SW-", StringComparison.Ordinal);
+
+        var found = WlanNative.GetWifiInterfaces().FirstOrDefault(w => w.IsConnected && IsAppHotspot(w.Ssid));
         if (found != null)
         {
             SsidBox.Text = found.Ssid;
@@ -2844,7 +2925,7 @@ public partial class MainWindow : Window
         }
 
         var nearby = WlanNative.GetAvailableNetworks(_settings.InterfaceAlias)
-            .Where(n => n.Ssid.StartsWith("DIRECT-AL-", StringComparison.Ordinal) || n.Ssid.StartsWith("DIRECT-SW-", StringComparison.Ordinal))
+            .Where(n => IsAppHotspot(n.Ssid))
             .OrderByDescending(n => n.HasProfile)
             .ThenByDescending(n => n.SignalQuality)
             .FirstOrDefault();
@@ -2861,7 +2942,7 @@ public partial class MainWindow : Window
         else
         {
             WlanNative.RequestWifiScan(_settings.InterfaceAlias);
-            ValidationText.Text = T("No DIRECT-AL-* phone hotspot found yet. Start sharing on your phone and click Detect Wi-Fi again.", "Henüz DIRECT-AL-* telefon erişim noktası bulunamadı. Telefonda paylaşımı başlatıp tekrar Wi-Fi algıla'ya tıklayın.");
+            ValidationText.Text = T("No FCarriers phone hotspot (DIRECT-FC-* / DIRECT-AL-*) found yet. Start sharing on your phone and click Detect Wi-Fi again.", "Henüz FCarriers telefon erişim noktası (DIRECT-FC-* / DIRECT-AL-*) bulunamadı. Telefonda paylaşımı başlatıp tekrar Wi-Fi algıla'ya tıklayın.");
         }
     }
 
@@ -3017,6 +3098,9 @@ public partial class MainWindow : Window
         _settings.TunStack = TunStackCombo.SelectedIndex switch { 1 => "gvisor", 2 => "system", _ => "mixed" };
         _settings.DataSaver = DataSaverCheck.IsChecked == true;
         _settings.BlockAds = BlockAdsCheck.IsChecked == true;
+        _suppressImmediateSave = true;
+        try { QuickBlockAdsCheck.IsChecked = _settings.BlockAds; }
+        finally { _suppressImmediateSave = false; }
         _settings.BypassLan = BypassLanCheck.IsChecked == true;
         _settings.BlockQuic = BlockQuicCheck.IsChecked == true;
         _settings.SplitTunnelMode = splitMode;
@@ -3113,7 +3197,7 @@ public partial class MainWindow : Window
 
     private void OpenLogBtn_Click(object sender, RoutedEventArgs e)
     {
-        string serviceRuntime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AkisLink", "Runtime");
+        string serviceRuntime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "FCarriers", "Runtime");
         string[] searchDirs = _serviceAvailable ? [serviceRuntime, _runtimeDir] : [_runtimeDir, serviceRuntime];
         string? found = null;
         foreach (string dir in searchDirs)
@@ -3200,6 +3284,16 @@ public partial class MainWindow : Window
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
         _pollTimer.Stop();
+        if (_networkEventsHooked)
+        {
+            try
+            {
+                NetworkChange.NetworkAddressChanged -= OnWindowsNetworkChanged;
+                NetworkChange.NetworkAvailabilityChanged -= OnWindowsNetworkAvailabilityChanged;
+            }
+            catch { }
+            _networkEventsHooked = false;
+        }
         CancelHealthCheck();
         CancelProxyStart();
         CancelUpdateDownload();

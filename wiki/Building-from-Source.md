@@ -2,7 +2,7 @@
 
 > **[← Home](Home.md)** • **Repository:** [github.com/mazejk/AkisLink](https://github.com/mazejk/AkisLink)
 
-All AkisLink binaries can be built cleanly from source with zero hidden blobs. Version metadata (`version`, `versionCode`, `assemblyVersion`, and pinned `singBoxVersion` / `singBoxRevision`) lives centrally in [`version.json`](https://github.com/mazejk/AkisLink/blob/main/version.json).
+All FCarriers binaries can be built cleanly from source with zero hidden blobs. Version metadata (`version`, `versionCode`, `assemblyVersion`, and pinned `singBoxVersion` / `singBoxRevision`) lives centrally in [`version.json`](https://github.com/mazejk/AkisLink/blob/main/version.json).
 
 ---
 
@@ -11,7 +11,7 @@ All AkisLink binaries can be built cleanly from source with zero hidden blobs. V
 | Path | Description |
 | --- | --- |
 | `windows-app/AkisLink.Core/` | Shared `.NET 10` library: settings, profiles, `sing-box` config builder, STUN Network Doctor, Win32 WLAN/USB RNDIS helpers, Windows System Proxy manager, telemetry, localization, updater. |
-| `windows-app/AkisLink.Service/` | Windows Background Routing Service (`AkisLinkService`) + Named Pipe RPC server + `sing-box` supervisor. |
+| `windows-app/AkisLink.Service/` | Windows Background Routing Service (`FCarriersService`) + Named Pipe RPC server + `sing-box` supervisor. |
 | `windows-app/AkisLink.Desktop/` | Compiled `.NET 10` WPF desktop app, Setup Wizard, Visual App Picker, Tray popup, and automated UI smoke test (`--smoke-test`). |
 | `windows-app/AkisLink.Tests/` | Automated C# test suite (14 tests + live `sing-box check` validation). |
 | `android/` | Rootless Android host app (Kotlin + native C/JNI modified ByeDPI engine with 16 KB ELF page alignment). |
@@ -25,7 +25,7 @@ All AkisLink binaries can be built cleanly from source with zero hidden blobs. V
 ### Prerequisites
 - **Windows 10/11 x64**
 - **[.NET 10 SDK](https://dotnet.microsoft.com/)** *(zero external NuGet dependencies required)*
-- Optional: **[Inno Setup 6](https://jrsoftware.org/isinfo.php)** (for building `AkisLink-<version>-setup-x64.exe`)
+- Optional: **[Inno Setup 6](https://jrsoftware.org/isinfo.php)** (for building `FCarriers-<version>-setup-x64.exe`)
 - Official `sing-box` binary matching `version.json` placed in `windows/bin/sing-box.exe`
 
 ### Build & Run Tests
@@ -36,14 +36,14 @@ dotnet build windows-app\AkisLink.sln -c Release
 windows-app\AkisLink.Tests\bin\Release\net10.0-windows\AkisLink.Tests.exe --check-singbox windows\bin\sing-box.exe
 
 # Run automated WPF UI smoke test
-windows-app\AkisLink.Desktop\bin\Release\net10.0-windows\AkisLink.exe --smoke-test
+windows-app\AkisLink.Desktop\bin\Release\net10.0-windows\FCarriers.exe --smoke-test
 ```
 
 ### Package Self-Contained Installer & Portable ZIP
 ```powershell
 packaging\Build-WindowsNative.ps1 -SelfContained -BuildInstaller -RequireSingBox
 ```
-Outputs both `AkisLink-<version>-windows-portable-x64.zip` and `AkisLink-<version>-setup-x64.exe` into `releases/<version>/`.
+Outputs both `FCarriers-<version>-windows-portable-x64.zip` and `FCarriers-<version>-setup-x64.exe` into `releases/<version>/`.
 
 ---
 
@@ -93,7 +93,7 @@ Pushing a version tag (e.g., `v3.0.0` for stable or `v3.1.0-preview.1` for pre-r
 ## License & Attribution
 
 - **Author:** [mazejk](https://github.com/mazejk)
-- **AkisLink:** Licensed under **GPL-3.0-or-later**.
+- **FCarriers:** Licensed under **GPL-3.0-or-later**.
 - **Third-Party Components:**
   - Derived from [ByeDPIAndroid](https://github.com/dovecoteescapee/ByeDPIAndroid) (GPL-3.0)
   - Modified [ByeDPI](https://github.com/hufrea/byedpi) native engine (MIT)

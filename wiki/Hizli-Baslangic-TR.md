@@ -2,7 +2,7 @@
 
 > **[← Türkçe Ana Sayfa](Ana-Sayfa-TR.md)** • **[English Quick Start](Quick-Start.md)**
 
-2 dakikadan kısa sürede AkisLink ile internete bağlanın.
+2 dakikadan kısa sürede FCarriers ile internete bağlanın.
 
 ---
 
@@ -20,22 +20,22 @@
 
 En güncel sürümü **[GitHub Releases](https://github.com/mazejk/AkisLink/releases/latest)** sayfasından indirin:
 
-- **Windows (Önerilen — Tek Tık Kurulum):** `AkisLink-3.0.0-setup-x64.exe`
-- **Windows (Kurulumsuz / Taşınabilir ZIP):** `AkisLink-3.0.0-windows-portable-x64.zip`
-- **Android:** `AkisLink-3.0.0*.apk`
+- **Windows (Önerilen — Tek Tık Kurulum):** `FCarriers-3.0.0-setup-x64.exe`
+- **Windows (Kurulumsuz / Taşınabilir ZIP):** `FCarriers-3.0.0-windows-portable-x64.zip`
+- **Android:** `FCarriers-3.0.0*.apk`
 
-> **Windows SmartScreen Uyarısı:** AkisLink ücretli bir ticari sertifika olmadan açık kaynak olarak derlendiği için Windows ilk çalıştırmada *"Windows kişisel bilgisayarınızı korudu"* uyarısı gösterebilir. **Ek bilgi → Yine de çalıştır** seçeneğine tıklayın. Dilerseniz dosya bütünlüğünü sürüm sayfasındaki `SHA256SUMS.txt` ile doğrulayabilirsiniz.
+> **Windows SmartScreen Uyarısı:** FCarriers ücretli bir ticari sertifika olmadan açık kaynak olarak derlendiği için Windows ilk çalıştırmada *"Windows kişisel bilgisayarınızı korudu"* uyarısı gösterebilir. **Ek bilgi → Yine de çalıştır** seçeneğine tıklayın. Dilerseniz dosya bütünlüğünü sürüm sayfasındaki `SHA256SUMS.txt` ile doğrulayabilirsiniz.
 
 ---
 
 ## 2. Adım: Android Kurulumu
 
 1. İndirdiğiniz `.apk` dosyasını telefonunuza kurun.
-2. **AkisLink**'i açtığınızda **3 adımlı Kurulum Sihirbazı** karşılar:
+2. **FCarriers**'i açtığınızda **3 adımlı Kurulum Sihirbazı** karşılar:
    - **Adım 1:** Dil (**English** varsayılan veya **Türkçe**) ve tema seçin.
    - **Adım 2:** **Basit Mod** *(Önerilen — sade ekran, günlük dil)* veya **Gelişmiş Mod** seçin.
    - **Adım 3:** Başlangıç ön ayarını seçin (Standart Wi-Fi, Akıllı Otomatik Engel Aşma veya USB Doğrudan).
-3. **Ekran Kapalıyken Kesilmemesi İçin (Önemli):** Uygulamada **Yardım → Pil optimizasyonu ayarlarını aç**'a dokunun ve AkisLink için **Kısıtlanmamış (Unrestricted)** seçeneğini işaretleyin.
+3. **Ekran Kapalıyken Kesilmemesi İçin (Önemli):** Uygulamada **Yardım → Pil optimizasyonu ayarlarını aç**'a dokunun ve FCarriers için **Kısıtlanmamış (Unrestricted)** seçeneğini işaretleyin.
 4. **Erişim noktasını başlat**'a dokunun (istenirse *Yakındaki Wi-Fi cihazları* iznini onaylayın).
 5. 8 haneli kolay Wi-Fi parolanızı kopyalayın (**Mevcut Wi-Fi parolasını kopyala**) veya başka cihazdan okutmak için **Wi-Fi QR kodunu göster**'i kullanın.
 
@@ -44,13 +44,13 @@ En güncel sürümü **[GitHub Releases](https://github.com/mazejk/AkisLink/rele
 ## 3. Adım: Windows Kurulumu
 
 ### Seçenek A — Tek Tık Kurulum Dosyası (Önerilen)
-1. `AkisLink-3.0.0-setup-x64.exe` dosyasını çalıştırın (kurulum sihirbazından **Türkçe** veya **English** seçebilirsiniz).
+1. `FCarriers-3.0.0-setup-x64.exe` dosyasını çalıştırın (kurulum sihirbazından **Türkçe** veya **English** seçebilirsiniz).
 2. **"Arka Plan Yönlendirme Hizmetini kur"** kutusunu işaretli bırakın!
    - Bu sayede **Bağlan / Bağlantıyı kes** tıklamalarında bir daha Windows Yönetici (UAC) onay penceresi çıkmaz.
-3. İsterseniz **"Windows açıldığında AkisLink'i sistem tepsisinde başlat"** seçeneğini işaretleyin.
+3. İsterseniz **"Windows açıldığında FCarriers'i sistem tepsisinde başlat"** seçeneğini işaretleyin.
 
 ### Seçenek B — Taşınabilir ZIP (Kurulumsuz)
-1. `AkisLink-3.0.0-windows-portable-x64.zip` dosyasını bir klasöre çıkarıp `AkisLink.exe`'yi çalıştırın.
+1. `FCarriers-3.0.0-windows-portable-x64.zip` dosyasını bir klasöre çıkarıp `FCarriers.exe`'yi çalıştırın.
 2. Taşınabilir modda bağlanırken tek seferlik yönetici onayı istenir (dilerseniz Ayarlar'dan Arka Plan Hizmetini kurabilir veya yönetici izni gerektirmeyen **Sistem Proxy** moduna geçebilirsiniz).
 
 ### İlk Açılış Sihirbazı (Windows)
@@ -64,7 +64,7 @@ En güncel sürümü **[GitHub Releases](https://github.com/mazejk/AkisLink/rele
 
 ### Wi-Fi ile Bağlanma
 1. Telefonda paylaşımı başlatın.
-2. Windows'ta AkisLink içinden **Wi-Fi'a katıl…** düğmesine tıklayıp telefondaki 8 haneli parolayı girin (veya Windows Wi-Fi listesinden `DIRECT-AL-AkisLink` ağına katılın).
+2. Windows'ta FCarriers içinden **Wi-Fi'a katıl…** düğmesine tıklayıp telefondaki 8 haneli parolayı girin (veya Windows Wi-Fi listesinden `DIRECT-FC-FCarriers` ağına katılın).
 3. **Bağlan**'a tıklayın.
 4. Durum göstergesi yeşil (**Bağlı**) olduğunda **İnterneti test et** (Gelişmiş Mod'da **Ağ Doktoru**) ile bağlantıyı doğrulayın.
 

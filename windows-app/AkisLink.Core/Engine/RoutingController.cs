@@ -348,47 +348,85 @@ public sealed class RoutingController : IDisposable
             string startedUtc = DateTime.UtcNow.ToString("o");
             UpdateStatus("ROUTING_READY", "", enginePid, built.ApiPort, built.ApiSecret, startedUtc, settings.ConnectionFingerprint());
 
-            int disconnectStreak = 0;
-            while (!proc.HasExited && !ct.IsCancellationRequested)
+            // Event-driven Wi-Fi change tracking: avoids polling wlanapi.dll every 2s
+            // (which triggers the Windows 11 24H2 taskbar Location icon 24/7).
+            int wifiNetChanged = 0;
+            NetworkAddressChangedEventHandler? onAddrChanged = null;
+            NetworkAvailabilityChangedEventHandler? onAvailChanged = null;
+            if (!isUsbAdb && !isUsbRndis)
             {
-                await Task.Delay(2000, ct).ConfigureAwait(false);
-                if (proc.HasExited) break;
+                onAddrChanged = (_, _) => Interlocked.Exchange(ref wifiNetChanged, 1);
+                onAvailChanged = (_, _) => Interlocked.Exchange(ref wifiNetChanged, 1);
+                try
+                {
+                    NetworkChange.NetworkAddressChanged += onAddrChanged;
+                    NetworkChange.NetworkAvailabilityChanged += onAvailChanged;
+                }
+                catch { }
+            }
 
-                if (isUsbAdb)
+            try
+            {
+                int disconnectStreak = 0;
+                while (!proc.HasExited && !ct.IsCancellationRequested)
                 {
-                    bool usbUp = adbPath != null && await AdbHelper.IsDeviceReadyAsync(adbPath, ct).ConfigureAwait(false);
-                    if (!usbUp)
+                    await Task.Delay(2000, ct).ConfigureAwait(false);
+                    if (proc.HasExited) break;
+
+                    if (isUsbAdb)
                     {
-                        disconnectStreak++;
-                        if (disconnectStreak >= 3) break;
+                        bool usbUp = adbPath != null && await AdbHelper.IsDeviceReadyAsync(adbPath, ct).ConfigureAwait(false);
+                        if (!usbUp)
+                        {
+                            disconnectStreak++;
+                            if (disconnectStreak >= 3) break;
+                        }
+                        else disconnectStreak = 0;
                     }
-                    else disconnectStreak = 0;
+                    else if (isUsbRndis)
+                    {
+                        bool rndisUp = UsbNetworkNative.IsAdapterStillUp(resolvedAdapter, serverOverride);
+                        if (!rndisUp)
+                        {
+                            disconnectStreak++;
+                            if (disconnectStreak >= 3) break;
+                        }
+                        else disconnectStreak = 0;
+                    }
+                    else
+                    {
+                        bool nicUp = WlanNative.IsWifiAdapterUpNoLocation(adapterGuid, resolvedAdapter);
+                        if (!nicUp)
+                        {
+                            disconnectStreak++;
+                            if (disconnectStreak >= 3) break;
+                        }
+                        else if (Interlocked.Exchange(ref wifiNetChanged, 0) != 0)
+                        {
+                            string state = CheckWifiLink(settings.Ssid, adapterGuid);
+                            if (state == "DIFFERENT_SSID")
+                            {
+                                // Stop immediately when switching onto campus/other Wi-Fi (GSBWIFI, eduroam).
+                                break;
+                            }
+                            if (state == "DISCONNECTED")
+                            {
+                                disconnectStreak++;
+                                if (disconnectStreak >= 3) break;
+                            }
+                            else disconnectStreak = 0;
+                        }
+                        else
+                        {
+                            disconnectStreak = 0;
+                        }
+                    }
                 }
-                else if (isUsbRndis)
-                {
-                    bool rndisUp = UsbNetworkNative.IsAdapterStillUp(resolvedAdapter, serverOverride);
-                    if (!rndisUp)
-                    {
-                        disconnectStreak++;
-                        if (disconnectStreak >= 3) break;
-                    }
-                    else disconnectStreak = 0;
-                }
-                else
-                {
-                    string state = CheckWifiLink(settings.Ssid, adapterGuid);
-                    if (state == "DIFFERENT_SSID")
-                    {
-                        // Stop immediately when switching onto campus/other Wi-Fi (GSBWIFI, eduroam).
-                        break;
-                    }
-                    if (state == "DISCONNECTED")
-                    {
-                        disconnectStreak++;
-                        if (disconnectStreak >= 3) break;
-                    }
-                    else disconnectStreak = 0;
-                }
+            }
+            finally
+            {
+                if (onAddrChanged != null) try { NetworkChange.NetworkAddressChanged -= onAddrChanged; } catch { }
+                if (onAvailChanged != null) try { NetworkChange.NetworkAvailabilityChanged -= onAvailChanged; } catch { }
             }
 
             engineExitedUnexpectedly = proc.HasExited && proc.ExitCode != 0 && !ct.IsCancellationRequested;
@@ -478,15 +516,15 @@ public sealed class RoutingController : IDisposable
             var existing = new HashSet<string>(
                 NetworkInterface.GetAllNetworkInterfaces().Select(n => n.Name),
                 StringComparer.OrdinalIgnoreCase);
-            if (!existing.Contains("AkisLinkHotspot")) return "AkisLinkHotspot";
+            if (!existing.Contains("FCarriersHotspot")) return "FCarriersHotspot";
             for (int i = 2; i <= 16; i++)
             {
-                string candidate = $"AkisLinkHotspot{i}";
+                string candidate = $"FCarriersHotspot{i}";
                 if (!existing.Contains(candidate)) return candidate;
             }
         }
         catch { }
-        return $"AkisLink_{Guid.NewGuid().ToString("N")[..6]}";
+        return $"FCarriers_{Guid.NewGuid().ToString("N")[..6]}";
     }
 
     private static WifiInterfaceStatus? FindConnectedHotspot(string expectedSsid, string preferredAlias)

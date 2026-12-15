@@ -14,7 +14,7 @@ public sealed class AppSettings
     public string AdbPath { get; set; } = "";
 
     [JsonPropertyName("ssid")]
-    public string Ssid { get; set; } = "DIRECT-AL-AkisLink";
+    public string Ssid { get; set; } = "DIRECT-FC-FCarriers";
 
     [JsonPropertyName("phoneAddress")]
     public string PhoneAddress { get; set; } = "192.168.49.1";

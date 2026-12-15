@@ -29,7 +29,7 @@ Save distinct setups for different situations — for example **Home**, **Gaming
 ### On Android (**Settings → Profiles & Backup**)
 - **Save profile… / Load profile / Delete profile** — Store up to 15 named presets (including transport mode, band, upstream, DPI strategy, and safety guards).
 - **Export JSON** — Copies a clean JSON backup to your clipboard. **Wi-Fi passwords are excluded by default** so exports are safe to share.
-- **Import JSON…** — Paste any exported AkisLink Android JSON to restore instantly.
+- **Import JSON…** — Paste any exported FCarriers Android JSON to restore instantly.
 
 ---
 
@@ -50,8 +50,8 @@ Save distinct setups for different situations — for example **Home**, **Gaming
 - **Local Session History** — Tracks your past sessions, durations, and 7-day data usage completely locally (never uploaded).
 
 ### Android Guards & Shortcuts
-- **Quick Settings Tile:** Pull down your Android notification shade → Edit tiles → add the **AkisLink** tile to start/stop sharing from anywhere.
-- **Home Screen Dynamic Shortcuts:** Long-press the AkisLink app icon for 1-tap **Toggle sharing** or **Wi-Fi QR code**.
+- **Quick Settings Tile:** Pull down your Android notification shade → Edit tiles → add the **FCarriers** tile to start/stop sharing from anywhere.
+- **Home Screen Dynamic Shortcuts:** Long-press the FCarriers app icon for 1-tap **Toggle sharing** or **Wi-Fi QR code**.
 - **Low-battery auto-stop** (`15% / 20% / 25%` when unplugged) — Protects your phone battery during long wireless sessions.
 - **Session data cap auto-stop** (`1 / 2 / 5 / 10 GB`).
 - **Idle auto-stop** (`15 / 30 / 60 min`) — Automatically stops Wi-Fi sharing when zero devices remain connected.
@@ -74,5 +74,5 @@ adb shell am broadcast -a io.github.dovecoteescapee.byedpi.ACTION_START -p app.a
 
 ## 1-Click Updates
 
-- **Windows:** Go to **Settings → Data Limit & Updates → Check for updates**. AkisLink queries GitHub Releases directly (verifying downloads come exclusively from `https://github.com/mazejk/AkisLink/releases/download/`). When a newer version is available, click **Download & install update** — AkisLink downloads the installer with live progress, stops the running app/service cleanly, upgrades in place, and relaunches automatically!
+- **Windows:** Go to **Settings → Data Limit & Updates → Check for updates**. FCarriers queries GitHub Releases directly (verifying downloads come exclusively from `https://github.com/mazejk/AkisLink/releases/download/`). When a newer version is available, click **Download & install update** — FCarriers downloads the installer with live progress, stops the running app/service cleanly, upgrades in place, and relaunches automatically!
 - **Android:** Open **Help → Check for updates (GitHub Releases)** to jump straight to the latest APK on GitHub.

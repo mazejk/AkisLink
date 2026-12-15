@@ -29,7 +29,7 @@ android {
         versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        manifestPlaceholders["appLabel"] = "AkisLink"
+        manifestPlaceholders["appLabel"] = "FCarriers"
 
         ndk {
             abiFilters.add("arm64-v8a")
@@ -68,7 +68,7 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {
-            manifestPlaceholders["appLabel"] = "AkisLink"
+            manifestPlaceholders["appLabel"] = "FCarriers"
             buildConfigField("String", "VERSION_NAME", "\"${defaultConfig.versionName}\"")
         }
     }

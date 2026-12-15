@@ -36,7 +36,7 @@ public partial class App : System.Windows.Application
             DispatcherUnhandledException += (_, ex) =>
             {
                 try { AkisLink.Core.Native.WindowsProxyManager.RestoreIfNeeded(prodRuntimeDir); } catch { }
-                try { System.Windows.MessageBox.Show($"AkisLink encountered an unexpected error:\n\n{ex.Exception.Message}", "AkisLink", MessageBoxButton.OK, MessageBoxImage.Error); } catch { }
+                try { System.Windows.MessageBox.Show($"FCarriers encountered an unexpected error:\n\n{ex.Exception.Message}", "FCarriers", MessageBoxButton.OK, MessageBoxImage.Error); } catch { }
                 ex.Handled = true;
                 Shutdown(1);
             };
@@ -56,12 +56,12 @@ public partial class App : System.Windows.Application
 
         if (!smokeTest)
         {
-            _singleInstanceMutex = new Mutex(false, @"Local\AkisLinkNativeDesktopUi", out bool createdNew);
+            _singleInstanceMutex = new Mutex(false, @"Local\FCarriersNativeDesktopUi", out bool createdNew);
             if (!createdNew)
             {
                 try
                 {
-                    using var showEvent = EventWaitHandle.OpenExisting(@"Local\AkisLinkNativeShowWindow");
+                    using var showEvent = EventWaitHandle.OpenExisting(@"Local\FCarriersNativeShowWindow");
                     showEvent.Set();
                 }
                 catch { }
@@ -88,7 +88,7 @@ public partial class App : System.Windows.Application
             }
             else
             {
-                System.Windows.MessageBox.Show($"AkisLink failed to start:\n\n{ex.Message}", "AkisLink", MessageBoxButton.OK, MessageBoxImage.Error);
+                System.Windows.MessageBox.Show($"FCarriers failed to start:\n\n{ex.Message}", "FCarriers", MessageBoxButton.OK, MessageBoxImage.Error);
                 Shutdown(1);
             }
         }

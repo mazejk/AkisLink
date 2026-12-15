@@ -62,6 +62,7 @@ class HotspotTileService : TileService() {
             .putExtra("data_limit_mb", config.dataLimitMb)
             .putExtra("idle_timeout_min", config.idleTimeoutMinutes)
             .putExtra("stability_boost", config.stabilityBoost)
+            .putExtra("block_ads", config.blockAds)
         runCatching {
             startForegroundService(startIntent)
             syncTile(forceState = Tile.STATE_ACTIVE)
@@ -86,7 +87,7 @@ class HotspotTileService : TileService() {
         val tile = qsTile ?: return
         val settings = HotspotSettings(this)
         val phase = HotspotService.sessionState.phase
-        tile.label = "AkisLink"
+        tile.label = "FCarriers"
         tile.state = forceState ?: when {
             phase == SessionPhase.STOPPING -> Tile.STATE_UNAVAILABLE
             HotspotService.isActive -> Tile.STATE_ACTIVE
