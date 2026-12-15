@@ -14,7 +14,8 @@ public sealed record UpdateCheckResult(
 public static class UpdateChecker
 {
     // Query the releases list (instead of /releases/latest) so pre-releases like v2.0.0-preview.x are also detected.
-    private const string DefaultReleasesApi = "https://api.github.com/repos/mazejk/AkisLink/releases?per_page=10";
+    private const string DefaultReleasesApi = "https://api.github.com/repos/mazejk/FCarriers/releases?per_page=10";
+    private const string LegacyReleasesApi = "https://api.github.com/repos/mazejk/AkisLink/releases?per_page=10";
     private static readonly string[] TrustedDownloadPrefixes =
     [
         "https://github.com/mazejk/FCarriers/releases/download/",
@@ -154,6 +155,19 @@ public static class UpdateChecker
             req.Headers.TryAddWithoutValidation("User-Agent", $"FCarriers/{currentVersion}");
             req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
             using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
+            if ((int)resp.StatusCode == 404 && string.Equals(apiUrl, DefaultReleasesApi, StringComparison.Ordinal))
+            {
+                using var fallbackReq = new HttpRequestMessage(HttpMethod.Get, LegacyReleasesApi);
+                fallbackReq.Headers.TryAddWithoutValidation("User-Agent", $"FCarriers/{currentVersion}");
+                fallbackReq.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
+                using var fallbackResp = await http.SendAsync(fallbackReq, ct).ConfigureAwait(false);
+                if (!fallbackResp.IsSuccessStatusCode)
+                {
+                    return new UpdateCheckResult(false, false, "", "", "", $"HTTP {(int)fallbackResp.StatusCode}");
+                }
+                string fallbackJson = await fallbackResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                return ParseReleaseJson(currentVersion, fallbackJson);
+            }
             if (!resp.IsSuccessStatusCode)
             {
                 return new UpdateCheckResult(false, false, "", "", "", $"HTTP {(int)resp.StatusCode}");
